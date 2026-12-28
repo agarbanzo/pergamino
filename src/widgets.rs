@@ -1,0 +1,349 @@
+//! Controles dibujados a mano para conseguir el aspecto de Obsidian:
+//! botones planos con hover suave, control segmentado, filas de archivos, etc.
+
+use eframe::egui::{
+    Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Painter, Pos2, Rect, Response,
+    Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
+
+use crate::fonts;
+use crate::theme::Palette;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// Botón plano: fondo transparente, se ilumina al pasar el mouse.
+    Ghost,
+    /// Acción principal: fondo violeta y texto blanco.
+    Primary,
+    /// Acción destructiva: texto rojizo con borde tenue.
+    Danger,
+}
+
+/// Botón con etiqueta de texto, alto fijo (30 px).
+pub fn button(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    enabled: bool,
+    kind: ButtonKind,
+) -> Response {
+    let font = FontId::new(13.5, FontFamily::Proportional);
+
+    let measure_color = match kind {
+        ButtonKind::Primary => p.accent_text,
+        ButtonKind::Danger => {
+            if enabled {
+                p.error
+            } else {
+                p.text_faint
+            }
+        }
+        ButtonKind::Ghost => p.text,
+    };
+    let measured = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), measure_color);
+    let size = Vec2::new((measured.size().x + 26.0).max(44.0), 30.0);
+
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let radius = CornerRadius::same(7);
+
+        match kind {
+            ButtonKind::Primary => {
+                let fill = if pressed {
+                    p.accent_strong
+                } else if hovered {
+                    p.accent
+                } else {
+                    p.accent_strong
+                };
+                ui.painter().rect_filled(rect, radius, fill);
+            }
+            ButtonKind::Danger => {
+                if pressed {
+                    ui.painter().rect_filled(rect, radius, p.bg_active);
+                } else if hovered {
+                    ui.painter().rect_filled(rect, radius, p.bg_hover);
+                }
+                let stroke_color = if enabled {
+                    p.error.gamma_multiply(0.55)
+                } else {
+                    p.border
+                };
+                ui.painter().rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0, stroke_color),
+                    StrokeKind::Inside,
+                );
+            }
+            ButtonKind::Ghost => {
+                if pressed {
+                    ui.painter().rect_filled(rect, radius, p.bg_active);
+                } else if hovered {
+                    ui.painter().rect_filled(rect, radius, p.bg_hover);
+                }
+            }
+        }
+
+        let text_color = match kind {
+            ButtonKind::Primary => p.accent_text,
+            ButtonKind::Danger => {
+                if enabled {
+                    p.error
+                } else {
+                    p.text_faint
+                }
+            }
+            ButtonKind::Ghost => {
+                if !enabled {
+                    p.text_faint
+                } else if hovered {
+                    p.text_strong
+                } else {
+                    p.text
+                }
+            }
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), font, text_color);
+        let pos = rect.center() - galley.size() / 2.0;
+        ui.painter().galley(pos, galley, text_color);
+    }
+
+    if enabled && response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    response
+}
+
+/// Control segmentado tipo Obsidian: `[ Editar | Vista Amigable ]`.
+/// Devuelve `Some(indice)` si se hizo clic en una opción.
+pub fn segmented(
+    ui: &mut Ui,
+    p: &Palette,
+    items: &[(&str, &str)],
+    selected: usize,
+) -> Option<usize> {
+    let font = FontId::new(13.0, FontFamily::Proportional);
+    let font_selected = FontId::new(13.0, FontFamily::Name(fonts::FAM_BOLD.into()));
+    let pad_x = 14.0;
+    let seg_h = 26.0;
+    let gap = 2.0;
+    let min_seg_w = 74.0;
+
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(label, _)| {
+            let g = ui
+                .painter()
+                .layout_no_wrap((*label).to_owned(), font.clone(), p.text);
+            (g.size().x + pad_x * 2.0).max(min_seg_w)
+        })
+        .collect();
+    let total_w: f32 = widths.iter().sum::<f32>() + gap * 2.0;
+
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(total_w, seg_h + gap * 2.0), Sense::hover());
+    let outer_radius = CornerRadius::same(9);
+    ui.painter().rect_filled(rect, outer_radius, p.bg_input);
+    ui.painter().rect_stroke(
+        rect,
+        outer_radius,
+        Stroke::new(1.0, p.border),
+        StrokeKind::Inside,
+    );
+
+    let mut clicked = None;
+    let mut x = rect.left() + gap;
+    for (i, (label, tip)) in items.iter().enumerate() {
+        let seg = Rect::from_min_size(pos2(x, rect.top() + gap), vec2(widths[i], seg_h));
+        x += widths[i];
+
+        let resp = ui
+            .interact(seg, ui.scope_id().with(("pg-seg", *label)), Sense::click())
+            .on_hover_text(*tip);
+        let is_selected = i == selected;
+        let hovered = resp.hovered();
+
+        if is_selected {
+            ui.painter()
+                .rect_filled(seg, CornerRadius::same(7), p.accent_strong);
+        } else if hovered {
+            ui.painter()
+                .rect_filled(seg, CornerRadius::same(7), p.bg_hover);
+        }
+
+        let text_color = if is_selected {
+            p.accent_text
+        } else if hovered {
+            p.text_strong
+        } else {
+            p.text_muted
+        };
+        let galley = ui.painter().layout_no_wrap(
+            (*label).to_owned(),
+            if is_selected {
+                font_selected.clone()
+            } else {
+                font.clone()
+            },
+            text_color,
+        );
+        let pos = seg.center() - galley.size() / 2.0;
+        ui.painter().galley(pos, galley, text_color);
+
+        if hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+    }
+
+    clicked
+}
+
+/// Separador vertical fino para la barra de herramientas.
+pub fn vseparator(ui: &mut Ui, p: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(17.0, 22.0), Sense::hover());
+    let x = rect.center().x;
+    ui.painter().line_segment(
+        [pos2(x, rect.top() + 2.0), pos2(x, rect.bottom() - 2.0)],
+        Stroke::new(1.0, p.border_strong),
+    );
+}
+
+/// Fila clicable para la lista de archivos recientes.
+pub fn file_row(ui: &mut Ui, p: &Palette, name: &str, subtitle: &str, width: f32) -> Response {
+    let height = 46.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let hovered = resp.hovered();
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), p.bg_hover);
+    }
+
+    let name_chars = ((width - 28.0) / 7.2).max(8.0) as usize;
+    let sub_chars = ((width - 28.0) / 6.0).max(8.0) as usize;
+    let name_text = elide_end(name, name_chars);
+    let sub_text = elide_start(subtitle, sub_chars);
+
+    let name_font = FontId::new(13.5, FontFamily::Name(fonts::FAM_BOLD.into()));
+    let sub_font = FontId::new(11.5, FontFamily::Proportional);
+
+    ui.painter().text(
+        pos2(rect.left() + 14.0, rect.top() + 13.0),
+        Align2::LEFT_CENTER,
+        &name_text,
+        name_font,
+        if hovered { p.text_strong } else { p.text },
+    );
+    ui.painter().text(
+        pos2(rect.left() + 14.0, rect.top() + 32.0),
+        Align2::LEFT_CENTER,
+        &sub_text,
+        sub_font,
+        p.text_muted,
+    );
+
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// Etiqueta con un punto de color a la izquierda (para la barra de estado).
+pub fn dot_label(ui: &mut Ui, color: Color32, text: &str, size: f32) {
+    let font = FontId::new(size, FontFamily::Proportional);
+    let g = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, color);
+    let h = g.size().y;
+    let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, h), Sense::hover());
+    ui.painter()
+        .circle_filled(pos2(rect.left() + 4.0, rect.center().y), 3.0, color);
+    ui.painter().galley(
+        pos2(rect.left() + 12.0, rect.center().y - h / 2.0),
+        g,
+        color,
+    );
+}
+
+/// Dibuja el logotipo de Pergamino: una página con renglones sobre un cuadrado
+/// violeta redondeado. `rect` es un cuadrado.
+pub fn paint_logo(painter: &Painter, rect: Rect, accent: Color32, accent_text: Color32) {
+    let s = rect.width();
+    let r = |fx: f32, fy: f32, fw: f32, fh: f32| -> Rect {
+        Rect::from_min_size(
+            pos2(rect.left() + fx * s, rect.top() + fy * s),
+            vec2(fw * s, fh * s),
+        )
+    };
+    let radius = |f: f32| CornerRadius::same((f * s).round().clamp(0.0, 255.0) as u8);
+
+    // Fondo violeta
+    painter.rect_filled(rect, radius(0.24), accent);
+    // Brillo sutil en la esquina superior izquierda
+    painter.rect_filled(
+        r(0.06, 0.06, 0.88, 0.44),
+        radius(0.18),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+    );
+    // Página
+    painter.rect_filled(r(0.28, 0.17, 0.44, 0.66), radius(0.07), accent_text);
+    // Renglones
+    let lines: [(f32, f32, f32); 4] = [
+        (0.37, 0.30, 0.26),
+        (0.37, 0.42, 0.19),
+        (0.37, 0.54, 0.26),
+        (0.37, 0.66, 0.13),
+    ];
+    for (x, y, w) in lines {
+        painter.rect_filled(r(x, y, w, 0.055), radius(0.03), accent);
+    }
+}
+
+/// Ajusta un texto al final con puntos suspensivos.
+fn elide_end(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = s.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+/// Recorta el principio de un texto (útil para rutas: se conserva el final).
+fn elide_start(s: &str, max_chars: usize) -> String {
+    let n = s.chars().count();
+    if n <= max_chars {
+        return s.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let skip = n - keep;
+    let mut out = String::from("…");
+    out.extend(s.chars().skip(skip));
+    out
+}
+
+/// Posición centrada horizontalmente para dibujar un texto en una columna.
+#[allow(dead_code)]
+pub fn center_x(rect: Rect) -> Pos2 {
+    rect.center()
+}
+
+#[allow(dead_code)]
+pub fn default_font() -> FontId {
+    FontId::new(13.5, FontFamily::Proportional)
+}

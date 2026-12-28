@@ -1,0 +1,124 @@
+# Pergamino 📜
+
+**Lector y editor de Markdown para Windows:** aplicación de escritorio nativa,
+escrita en Rust puro y compilada a un único `.exe`. Sin WebView, sin Chromium,
+sin Electron.
+
+![Rust](https://img.shields.io/badge/Rust-1.88%2B-b7410e?logo=rust&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
+
+## ✨ Qué hace
+
+- **Modo Editar (nativo):** escribís el Markdown tal cual, con los *marks*
+  visibles (`#`, `**`, `>`, `` ` ``, `[ ]`, etc.) pero resaltados y atenuados:
+  los títulos se ven grandes y coloreados, las negritas usan una tipografía
+  negrita real, el código va en monoespaciada, los enlaces en color, y así.
+- **Vista Amigable:** el documento renderizado como una página de lectura
+  (títulos, tablas, listas, citas, bloques de código con resaltado de sintaxis,
+  imágenes locales, alertas de GitHub). Estilo inspirado en Obsidian: columna
+  de lectura centrada, serif para el cuerpo, tema oscuro y tema claro.
+- **Archivos:** abrir (diálogo nativo de Windows), guardar, guardar como,
+  nuevo, arrastrar y soltar `.md` sobre la ventana, abrir desde la línea de
+  comandos (`pergamino archivo.md`).
+- **Cuidado del texto:** respeta el formato de fin de línea del archivo
+  (CRLF de Windows o LF) y la codificación UTF-8 (incluye BOM).
+- **Tema oscuro y claro** con el acento violeta de Obsidian.
+- **Recientes:** lista de últimos archivos en la pantalla de bienvenida.
+- **Sin cambios perdidos:** indicador «Sin guardar» y confirmación al cerrar
+  la ventana, al abrir otro archivo o al crear uno nuevo.
+
+## ⌨️ Atajos
+
+| Atajo | Acción |
+|---|---|
+| `Ctrl+O` | Abrir archivo |
+| `Ctrl+S` | Guardar |
+| `Ctrl+Shift+S` | Guardar como |
+| `Ctrl+N` | Nuevo documento |
+| `Ctrl+E` | Alternar Editar ↔ Vista Amigable |
+
+## 🛠️ Cómo compilar
+
+Requisitos:
+
+1. **Rust** (toolchain `x86_64-pc-windows-msvc`): se instala con
+   [rustup](https://rustup.rs/) o `winget install Rustlang.Rustup`.
+2. **Visual Studio Build Tools** con el workload
+   *Desarrollo para escritorio con C++* (aporta el linker `link.exe` y el
+   Windows SDK). En Visual Studio Community, se agrega desde el
+   *Visual Studio Installer*.
+
+```powershell
+# compilar en modo release
+cargo build --release
+
+# el ejecutable queda en:
+#   target\release\pergamino.exe
+
+# o directamente
+cargo run --release -- docs\ejemplo.md
+```
+
+Para desarrollo:
+
+```powershell
+cargo run -- docs\ejemplo.md   # compila en debug
+cargo test                     # tests (resaltador incluido)
+cargo clippy                   # lints
+```
+
+## 🧱 Arquitectura
+
+```
+src/
+├── main.rs       # arranque, ventana, ícono dibujado por código
+├── app.rs        # estado de la app, barras, pantallas, diálogos, atajos
+├── theme.rs      # paletas (oscuro/claro), estilos de egui
+├── fonts.rs      # tipografías del sistema (Segoe UI, Georgia, Consolas)
+├── highlight.rs  # resaltado Markdown del editor (LayoutJob por tramos)
+├── editor.rs     # modo nativo (TextEdit + layouter)
+├── friendly.rs   # Vista Amigable (egui_commonmark)
+├── widgets.rs    # botones, segmentado, filas y logo dibujados a mano
+├── file_io.rs    # lectura/escritura, BOM, CRLF, extensiones
+└── settings.rs   # %APPDATA%\pergamino\settings.json (tema, recientes)
+```
+
+**Stack:**
+
+| Crate | Para qué |
+|---|---|
+| [`eframe`](https://crates.io/crates/eframe) / [`egui`](https://crates.io/crates/egui) 0.38 | Ventana (winit) y UI inmediata sobre GPU (wgpu). Renderizado directo, sin web. |
+| [`egui_commonmark`](https://crates.io/crates/egui_commonmark) 0.27 | Renderizado de CommonMark + extensiones GFM (tablas, tachado, tareas, alertas), con sintect/color de código. |
+| [`rfd`](https://crates.io/crates/rfd) 0.18 | Diálogos nativos de abrir/guardar de Windows. |
+| `serde` + `serde_json` | Preferencias persistentes. |
+| `image` (0.25) | Decodificación de imágenes locales (PNG, JPEG, GIF, WebP). |
+
+### Decisiones de diseño
+
+- **¿Por qué egui y no Tauri/Electron/Iced?** Tauri usa WebView2 (Chromium) y
+  Electron es Chromium: descartados por requisito. egui renderiza sobre GPU sin
+  motor web y ya existe un renderizador de Markdown maduro para él
+  (`egui_commonmark`). Iced/Slint habrían exigido escribir el renderizador de
+  Markdown desde cero.
+- **Resaltado del editor:** se construye un `LayoutJob` por líneas recorriendo
+  el texto con un analizador propio (frontmatter YAML, cercas de código,
+  títulos ATX, citas, listas/tareas, tablas, énfasis, código en línea, enlaces
+  e imágenes). El texto **nunca se transforma**: solo se le asignan formatos.
+  Hay tests que verifican que las secciones cubren el texto byte a byte.
+- **Tipografía:** egui no sintetiza negritas; `fonts.rs` registra familias
+  propias (`pg-bold`, `pg-italic`, `pg-serif`, `pg-serif-bold`, …) apuntando a
+  las variantes reales de Segoe UI, Georgia y Consolas, con vuelta atrás a las
+  fuentes empaquetadas de egui si faltara algún archivo.
+
+## 🗺️ Hoja de ruta
+
+- [ ] Esquema lateral (outline) con los títulos del documento
+- [ ] Pestañas con varios documentos abiertos
+- [ ] Buscar y reemplazar
+- [ ] Exportar a HTML
+- [ ] Ícono propio embebido en el `.exe` y metadatos de versión
+- [ ] GitHub Actions: compilar y adjuntar el `.exe` en cada release
+
+## 📄 Licencia
+
+Por definir.
