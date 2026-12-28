@@ -54,3 +54,54 @@ pub fn ensure_markdown_extension(path: std::path::PathBuf) -> std::path::PathBuf
         path.with_extension("md")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ida_y_vuelta_crlf_bom_y_lf() {
+        let dir = std::env::temp_dir().join("pergamino_tests");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // CRLF se normaliza al leer y se restaura al guardar
+        let crlf = dir.join("crlf.md");
+        std::fs::write(&crlf, b"# Hola\r\nlinea 2\r\n").unwrap();
+        let loaded = read_markdown(&crlf).unwrap();
+        assert_eq!(loaded.text, "# Hola\nlinea 2\n");
+        assert!(loaded.crlf);
+        write_markdown(&crlf, &loaded.text, true).unwrap();
+        assert_eq!(std::fs::read(&crlf).unwrap(), b"# Hola\r\nlinea 2\r\n");
+
+        // LF se conserva tal cual
+        let lf = dir.join("lf.md");
+        write_markdown(&lf, "a\nb\n", false).unwrap();
+        assert_eq!(std::fs::read(&lf).unwrap(), b"a\nb\n");
+        let loaded = read_markdown(&lf).unwrap();
+        assert!(!loaded.crlf);
+        assert_eq!(loaded.text, "a\nb\n");
+
+        // BOM UTF-8 se descarta y los acentos sobreviven
+        let bom = dir.join("bom.md");
+        std::fs::write(&bom, b"\xEF\xBB\xBFcanci\xC3\xB3n").unwrap();
+        assert_eq!(read_markdown(&bom).unwrap().text, "canción");
+
+        // UTF-8 inválido da un error legible
+        let bad = dir.join("bad.md");
+        std::fs::write(&bad, b"\xFF\xFE\x00\x01").unwrap();
+        assert!(read_markdown(&bad).is_err());
+
+        // Extensión por defecto para "Guardar como"
+        assert_eq!(
+            ensure_markdown_extension(dir.join("nota")),
+            dir.join("nota.md")
+        );
+        assert_eq!(
+            ensure_markdown_extension(dir.join("nota.txt")),
+            dir.join("nota.txt")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

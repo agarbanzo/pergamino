@@ -150,6 +150,11 @@ impl PergaminoApp {
     // -----------------------------------------------------------------------
 
     fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        // Normalizar a ruta absoluta (sin el prefijo `\\?\` de `canonicalize`)
+        // para que la barra de estado y los recientes sean estables.
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = abs.as_path();
+
         match file_io::read_markdown(path) {
             Ok(loaded) => {
                 self.text = loaded.text.clone();
@@ -204,7 +209,7 @@ impl PergaminoApp {
         }
     }
 
-    fn request_new(&mut self, ctx: &egui::Context) {
+    fn request_new(&mut self) {
         if self.is_dirty() {
             self.dialog = Some(Dialog::Unsaved {
                 action: PendingAction::NewDocument,
@@ -212,7 +217,6 @@ impl PergaminoApp {
         } else {
             self.new_document();
         }
-        let _ = ctx;
     }
 
     fn new_document(&mut self) {
@@ -340,7 +344,7 @@ impl PergaminoApp {
             self.request_open_dialog(ctx);
         }
         if new {
-            self.request_new(ctx);
+            self.request_new();
         }
         if toggle && self.document_open {
             self.toggle_mode();
@@ -651,7 +655,7 @@ impl PergaminoApp {
         if let Some(action) = action {
             match action {
                 WelcomeAction::OpenDialog => self.request_open_dialog(ctx),
-                WelcomeAction::New => self.request_new(ctx),
+                WelcomeAction::New => self.request_new(),
                 WelcomeAction::OpenPath(path) => self.request_open_path(ctx, path),
             }
         }
@@ -794,16 +798,17 @@ impl eframe::App for PergaminoApp {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
 
-        // 1) Cierre de ventana: interceptar si hay cambios sin guardar.
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.allow_close
-            && self.is_dirty()
-            && self.dialog.is_none()
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.dialog = Some(Dialog::Unsaved {
-                action: PendingAction::CloseWindow,
-            });
+        // 1) Cierre de ventana: interceptar si hay cambios sin guardar o si hay
+        //    un diálogo abierto (para que la X no se saltee la confirmación).
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            if self.dialog.is_some() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.is_dirty() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.dialog = Some(Dialog::Unsaved {
+                    action: PendingAction::CloseWindow,
+                });
+            }
         }
 
         // 2) Atajos de teclado (antes de que el editor consuma las teclas).

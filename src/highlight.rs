@@ -1055,6 +1055,12 @@ mod tests {
     }
 
     #[test]
+    fn cubre_ejemplo_del_repo() {
+        let src = include_str!("../docs/ejemplo.md");
+        check(src);
+    }
+
+    #[test]
     fn titulos_mas_grandes() {
         let job = check("# Grande\n");
         let max = job
