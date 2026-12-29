@@ -34,6 +34,12 @@ sin Electron.
   título de la ventana) y confirmación al cerrar una pestaña o la ventana.
 - **Ícono propio:** un pergamino con el mark `#` de Markdown, embebido en el
   `.exe` (con metadatos de versión) y en el instalador.
+- **Esquema lateral:** panel con la jerarquía de títulos del documento activo
+  (H1–H6, cada pestaña tiene el suyo). Un clic en un título salta a esa
+  sección: en Editar mueve el cursor, en Vista Amigable desplaza el documento.
+  Se muestra u oculta con el botón **Esquema** de la barra o `Ctrl+Shift+O`, se
+  puede redimensionar y recuerda su estado. Si el documento no tiene títulos,
+  muestra un aviso en lugar de un panel vacío.
 
 ## ⌨️ Atajos
 
@@ -46,6 +52,7 @@ sin Electron.
 | `Ctrl+W` | Cerrar la pestaña activa |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña siguiente / anterior |
 | `Ctrl+E` | Alternar Editar ↔ Vista Amigable (en la pestaña activa) |
+| `Ctrl+Shift+O` | Mostrar u ocultar el esquema de títulos |
 
 ## 🛠️ Cómo compilar
 
@@ -128,17 +135,18 @@ Explorador y *Propiedades del archivo* muestran la versión correcta.
 
 ```
 src/
-├── main.rs       # arranque, ventana y CLI (--export-icon)
+├── main.rs       # arranque, ventana y CLI (--export-icon, --screenshot)
 ├── app.rs        # estado de la app, pestañas, barras, pantallas, diálogos, atajos
 ├── theme.rs      # paletas (oscuro/claro), estilos de egui
 ├── fonts.rs      # tipografías del sistema (Segoe UI, Georgia, Consolas)
 ├── highlight.rs  # resaltado Markdown del editor (LayoutJob por tramos)
 ├── editor.rs     # modo nativo (TextEdit + layouter)
 ├── friendly.rs   # Vista Amigable (egui_commonmark)
+├── outline.rs    # esquema de títulos: extracción y anclas para saltar a cada uno
 ├── widgets.rs    # botones, segmentado, filas y logo dibujados a mano
 ├── icon.rs       # ícono dibujado por código (SDF) + exportación a .ico
 ├── file_io.rs    # lectura/escritura, BOM, CRLF, extensiones
-└── settings.rs   # %APPDATA%\pergamino\settings.json (tema, recientes)
+└── settings.rs   # %APPDATA%\pergamino\settings.json (tema, recientes, esquema)
 
 build.rs          # embebe el ícono y los metadatos de versión (winresource)
 
@@ -191,7 +199,7 @@ scripts/
 
 ## 🗺️ Hoja de ruta
 
-- [ ] Esquema lateral (outline) con los títulos del documento
+- [x] Esquema lateral (outline) con los títulos del documento
 - [x] Pestañas con varios documentos abiertos
 - [ ] Buscar y reemplazar
 - [ ] Exportar a HTML

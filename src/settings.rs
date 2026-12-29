@@ -16,6 +16,9 @@ pub struct Settings {
     pub theme: Option<String>,
     #[serde(default)]
     pub recent: Vec<PathBuf>,
+    /// ¿Está visible el panel del esquema de títulos? (`None` = sí, por defecto).
+    #[serde(default)]
+    pub outline: Option<bool>,
 }
 
 impl Settings {
@@ -50,6 +53,16 @@ impl Settings {
 
     pub fn set_theme(&mut self, theme: ThemeKind) {
         self.theme = Some(theme.as_str().to_owned());
+        self.save();
+    }
+
+    /// El esquema de títulos se muestra por defecto hasta que el usuario lo oculta.
+    pub fn outline_visible(&self) -> bool {
+        self.outline.unwrap_or(true)
+    }
+
+    pub fn set_outline(&mut self, visible: bool) {
+        self.outline = Some(visible);
         self.save();
     }
 

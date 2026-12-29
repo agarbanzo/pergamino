@@ -9,7 +9,8 @@ use crate::theme::Palette;
 ///
 /// `tab_id` da a cada pestaña su propio estado de edición (cursor, selección e
 /// historial de deshacer). `min_height` permite que el área de clic cubra toda
-/// la ventana aunque el documento sea corto.
+/// la ventana aunque el documento sea corto. Devuelve el `TextEditOutput` para
+/// poder enfocar el editor o desplazarse hasta una posición del texto.
 pub fn show(
     ui: &mut egui::Ui,
     text: &mut String,
@@ -18,7 +19,7 @@ pub fn show(
     theme_tag: u8,
     tab_id: u64,
     min_height: f32,
-) -> egui::Response {
+) -> egui::text_edit::TextEditOutput {
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
         // Reservamos unos píxeles para que el cursor no quede pegado al borde.
         highlighter.layout(ui, buf.as_str(), (wrap_width - 6.0).max(80.0), p, theme_tag)
@@ -36,5 +37,5 @@ pub fn show(
         .lock_focus(false)
         .layouter(&mut layouter);
 
-    ui.add(edit)
+    edit.show(ui)
 }

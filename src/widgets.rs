@@ -13,6 +13,9 @@ use crate::theme::Palette;
 pub enum ButtonKind {
     /// Botón plano: fondo transparente, se ilumina al pasar el mouse.
     Ghost,
+    /// Botón plano en estado «activo» (alternable encendido): fondo tenue y
+    /// texto con el color de acento.
+    GhostActive,
     /// Acción secundaria: fondo tenue y borde visible.
     Secondary,
     /// Acción principal: fondo violeta y texto blanco.
@@ -68,6 +71,7 @@ fn button_sized(
             }
         }
         ButtonKind::Ghost | ButtonKind::Secondary => p.text,
+        ButtonKind::GhostActive => p.accent,
     };
     let measured = ui
         .painter()
@@ -146,6 +150,10 @@ fn button_sized(
                     ui.painter().rect_filled(rect, radius, p.bg_hover);
                 }
             }
+            ButtonKind::GhostActive => {
+                let fill = if hovered { p.bg_hover } else { p.bg_active };
+                ui.painter().rect_filled(rect, radius, fill);
+            }
         }
 
         let text_color = match kind {
@@ -166,6 +174,7 @@ fn button_sized(
                     p.text
                 }
             }
+            ButtonKind::GhostActive => p.accent,
         };
         let galley = ui
             .painter()
@@ -422,6 +431,80 @@ pub fn file_row(ui: &mut Ui, p: &Palette, name: &str, subtitle: &str, width: f32
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     resp
+}
+
+/// Fila del esquema lateral (un título del documento).
+///
+/// La jerarquía se ve por la sangría y el peso de la tipografía: H1 en negrita
+/// destacada, H2 normal, H3–H6 atenuados. Devuelve la respuesta (clic =
+/// navegar a ese título).
+pub fn outline_row(ui: &mut Ui, p: &Palette, level: u8, text: &str, width: f32) -> Response {
+    let level = level.clamp(1, 6);
+    let height = 27.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let hovered = resp.hovered();
+
+    if hovered {
+        ui.painter().rect_filled(
+            rect.shrink2(vec2(4.0, 1.0)),
+            CornerRadius::same(6),
+            p.bg_hover,
+        );
+    }
+
+    let indent = 14.0 + (level as f32 - 1.0) * 12.0;
+    let font = match level {
+        1 => FontId::new(13.0, FontFamily::Name(fonts::FAM_BOLD.into())),
+        2 => FontId::new(12.5, FontFamily::Proportional),
+        _ => FontId::new(12.0, FontFamily::Proportional),
+    };
+    let color = if hovered && level > 1 {
+        p.text_strong
+    } else {
+        match level {
+            1 => p.text_strong,
+            2 => p.text,
+            _ => p.text_muted,
+        }
+    };
+
+    let avail = (width - indent - 10.0).max(24.0);
+    let shown = elide_to_width(ui, text, &font, avail, color);
+    let galley = ui.painter().layout_no_wrap(shown, font, color);
+    let pos = pos2(
+        rect.left() + indent,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(pos, galley, color);
+
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// Recorta `text` con puntos suspensivos para que ocupe como máximo `max_width`
+/// píxeles (mide el ancho real con la tipografía indicada).
+fn elide_to_width(ui: &Ui, text: &str, font: &FontId, max_width: f32, color: Color32) -> String {
+    let measure = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color);
+    let full = measure(text.to_owned());
+    let full_w = full.size().x;
+    if full_w <= max_width {
+        return text.to_owned();
+    }
+    let total = text.chars().count();
+    let avg = (full_w / total as f32).max(1.0);
+    let mut keep = total.saturating_sub(1);
+    loop {
+        let candidate = elide_end(text, keep + 1); // `keep` caracteres + «…»
+        let w = measure(candidate.clone()).size().x;
+        if w <= max_width || keep <= 1 {
+            return candidate;
+        }
+        // Estimar cuántos caracteres sobran según el exceso medido.
+        let drop = (((w - max_width) / avg).ceil() as usize).max(1);
+        keep = keep.saturating_sub(drop);
+    }
 }
 
 /// Etiqueta con un punto de color a la izquierda (para la barra de estado).

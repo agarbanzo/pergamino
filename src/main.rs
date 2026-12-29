@@ -12,6 +12,7 @@ mod fonts;
 mod friendly;
 mod highlight;
 mod icon;
+mod outline;
 mod settings;
 mod theme;
 mod widgets;

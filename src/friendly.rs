@@ -22,7 +22,19 @@ pub fn content_width(available: f32) -> f32 {
 }
 
 /// Dibuja el Markdown renderizado en una columna centrada y legible.
-pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Palette) {
+///
+/// `render_text` es el texto con las anclas `{#pg-hN}` que prepara
+/// [`crate::outline::render_text`]. Si `scroll_to` trae un ancla, la vista se
+/// desplaza hasta ese título en este mismo cuadro (navegación desde el
+/// esquema lateral). `viewer_id` identifica esta vista dentro de la caché.
+pub fn show(
+    ui: &mut egui::Ui,
+    render_text: &str,
+    scroll_to: Option<&str>,
+    viewer_id: egui::Id,
+    cache: &mut CommonMarkCache,
+    p: &Palette,
+) {
     // Tipografía de documento solo dentro de esta vista: serif (Georgia) para
     // el cuerpo; los títulos derivan de TextStyle::Body y TextStyle::Heading.
     ui.style_mut().text_styles.insert(
@@ -32,7 +44,7 @@ pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Pale
     // Un poco más de aire entre bloques que en la interfaz.
     ui.style_mut().spacing.item_spacing.y = 9.0;
 
-    let body = strip_frontmatter(text);
+    let body = strip_frontmatter(render_text);
     if body.trim().is_empty() {
         empty_placeholder(ui, p);
         return;
@@ -42,6 +54,10 @@ pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Pale
     let col_w = content_width(full_w);
     let pad = ((full_w - col_w) / 2.0).max(24.0);
 
+    if let Some(anchor) = scroll_to {
+        cache.scroll_to_heading(&viewer_id, Some(anchor.to_owned()));
+    }
+
     ui.add_space(34.0);
     ui.horizontal(|ui| {
         ui.add_space(pad);
@@ -49,7 +65,10 @@ pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Pale
             ui.set_width(col_w);
             CommonMarkViewer::new()
                 .max_image_width(Some(col_w as usize))
-                .show(ui, cache, body);
+                // Las anclas `{#id}` permiten saltar a un título con
+                // `CommonMarkCache::scroll_to_heading`.
+                .enable_scroll_to_heading(true)
+                .show_with_id(viewer_id, ui, cache, body);
         });
     });
 }

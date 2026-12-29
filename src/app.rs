@@ -13,7 +13,8 @@ use crate::editor;
 use crate::file_io;
 use crate::fonts;
 use crate::friendly;
-use crate::highlight::Highlighter;
+use crate::highlight::{Highlighter, fnv1a};
+use crate::outline::{self, Heading};
 use crate::settings::Settings;
 use crate::theme::{self, Palette, ThemeKind};
 use crate::widgets::{self, ButtonKind};
@@ -93,6 +94,14 @@ struct Tab {
     mode: ViewMode,
     cache: CommonMarkCache,
     highlighter: Highlighter,
+    /// Esquema de títulos del documento (se recalcula cuando cambia el texto).
+    outline: Vec<Heading>,
+    outline_hash: u64,
+    /// Copia del texto con las anclas `{#pg-hN}` para la Vista Amigable.
+    render_text: String,
+    render_dirty: bool,
+    /// Título al que hay que saltar (índice en `outline`), pedido desde el panel.
+    pending_heading: Option<usize>,
     focus_editor: bool,
     scroll_to_top: bool,
 }
@@ -109,6 +118,11 @@ impl Tab {
             mode: ViewMode::Edit,
             cache: CommonMarkCache::default(),
             highlighter: Highlighter::default(),
+            outline: Vec::new(),
+            outline_hash: 0,
+            render_text: String::new(),
+            render_dirty: false,
+            pending_heading: None,
             focus_editor: true,
             scroll_to_top: true,
         }
@@ -125,8 +139,24 @@ impl Tab {
             mode: ViewMode::Edit,
             cache: CommonMarkCache::default(),
             highlighter: Highlighter::default(),
+            outline: Vec::new(),
+            outline_hash: 0,
+            render_text: String::new(),
+            render_dirty: false,
+            pending_heading: None,
             focus_editor: true,
             scroll_to_top: true,
+        }
+    }
+
+    /// Recalcula el esquema de títulos si el texto cambió.
+    fn ensure_outline(&mut self) {
+        let hash = fnv1a(self.text.as_bytes());
+        if hash != self.outline_hash {
+            self.outline = outline::extract(&self.text);
+            self.outline_hash = hash;
+            self.render_dirty = true;
+            self.pending_heading = None;
         }
     }
 
@@ -173,6 +203,16 @@ fn cycle_index(active: usize, len: usize, delta: isize) -> usize {
     (((active as isize + delta) % l + l) % l) as usize
 }
 
+/// Índice de carácter (lo que esperan los cursor de egui) para un byte del
+/// texto, con protección para bytes que caen en medio de un carácter UTF-8.
+fn byte_to_char_index(text: &str, byte: usize) -> usize {
+    let mut byte = byte.min(text.len());
+    while byte > 0 && !text.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    text[..byte].chars().count()
+}
+
 pub struct PergaminoApp {
     // --- Documentos abiertos ---
     tabs: Vec<Tab>,
@@ -183,6 +223,8 @@ pub struct PergaminoApp {
     // --- Apariencia ---
     theme: ThemeKind,
     settings: Settings,
+    /// ¿Está visible el panel lateral del esquema de títulos?
+    outline_visible: bool,
 
     // --- Estado efímero de la interfaz ---
     dialog: Option<Dialog>,
@@ -203,6 +245,7 @@ impl PergaminoApp {
 
         let settings = Settings::load();
         let theme = settings.theme();
+        let outline_visible = settings.outline_visible();
         cc.egui_ctx.set_theme(theme.to_egui());
 
         let mut app = Self {
@@ -211,6 +254,7 @@ impl PergaminoApp {
             next_tab_id: 1,
             theme,
             settings,
+            outline_visible,
             dialog: None,
             allow_close: false,
             toast_msg: None,
@@ -538,6 +582,12 @@ impl PergaminoApp {
         }
     }
 
+    /// Muestra u oculta el esquema lateral y recuerda la preferencia.
+    fn toggle_outline(&mut self) {
+        self.outline_visible = !self.outline_visible;
+        self.settings.set_outline(self.outline_visible);
+    }
+
     // -----------------------------------------------------------------------
     // Atajos de teclado
     // -----------------------------------------------------------------------
@@ -549,10 +599,14 @@ impl PergaminoApp {
             ..Modifiers::COMMAND
         };
 
-        let (save_as, save, open, new, toggle, close_tab, next_tab, prev_tab) =
-            ctx.input_mut(|i| {
+        let (save_as, save, open, new, toggle, close_tab, next_tab, prev_tab, toggle_outline) = ctx
+            .input_mut(|i| {
+                // Los atajos más específicos (con Shift) van primero: egui ignora
+                // el Shift sobrante al comparar, así que Ctrl+Shift+S debe
+                // consumirse antes que Ctrl+S (y Ctrl+Shift+O antes que Ctrl+O).
                 let save_as = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::S));
                 let save = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::S));
+                let toggle_outline = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::O));
                 let open = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::O));
                 let new = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::N));
                 let toggle = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::E));
@@ -560,7 +614,15 @@ impl PergaminoApp {
                 let prev_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::Tab));
                 let next_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::Tab));
                 (
-                    save_as, save, open, new, toggle, close_tab, next_tab, prev_tab,
+                    save_as,
+                    save,
+                    open,
+                    new,
+                    toggle,
+                    close_tab,
+                    next_tab,
+                    prev_tab,
+                    toggle_outline,
                 )
             });
 
@@ -590,6 +652,9 @@ impl PergaminoApp {
         }
         if prev_tab {
             self.cycle_tab(-1);
+        }
+        if toggle_outline {
+            self.toggle_outline();
         }
     }
 
@@ -669,6 +734,26 @@ impl PergaminoApp {
                         .clicked()
                         {
                             self.toggle_theme(ctx);
+                        }
+
+                        if active_id.is_some() {
+                            ui.add_space(8.0);
+                            let kind = if self.outline_visible {
+                                ButtonKind::GhostActive
+                            } else {
+                                ButtonKind::Ghost
+                            };
+                            let tip = if self.outline_visible {
+                                "Ocultar el esquema de títulos  ·  Ctrl+Mayús+O"
+                            } else {
+                                "Mostrar el esquema de títulos  ·  Ctrl+Mayús+O"
+                            };
+                            if widgets::button(ui, p, "Esquema", true, kind)
+                                .on_hover_text(tip)
+                                .clicked()
+                            {
+                                self.toggle_outline();
+                            }
                         }
 
                         if let Some(mode) = active_mode {
@@ -772,6 +857,89 @@ impl PergaminoApp {
         }
     }
 
+    /// Panel lateral con el esquema de títulos de la pestaña activa.
+    fn outline_panel(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if !self.outline_visible || self.tabs.is_empty() {
+            return;
+        }
+        let active = self.active;
+        let Some(tab) = self.tabs.get_mut(active) else {
+            return;
+        };
+        tab.ensure_outline();
+        let scroll_id = ("pg_outline_scroll", tab.id);
+        let entries: Vec<(u8, String)> = tab
+            .outline
+            .iter()
+            .map(|h| (h.level, h.display_text().to_owned()))
+            .collect();
+        let mut clicked: Option<usize> = None;
+
+        egui::Panel::left("pg_outline")
+            .resizable(true)
+            .default_size(240.0)
+            .size_range(170.0..=400.0)
+            .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(Margin {
+                left: 6,
+                right: 6,
+                top: 10,
+                bottom: 8,
+            }))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("ESQUEMA")
+                            .size(11.0)
+                            .family(FontFamily::Name(fonts::FAM_BOLD.into()))
+                            .color(p.text_faint),
+                    );
+                });
+                ui.add_space(6.0);
+
+                if entries.is_empty() {
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Este documento no tiene títulos.")
+                                .size(12.5)
+                                .color(p.text_muted),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(
+                                "Los títulos se escriben con # en Markdown (por ejemplo: # Título).",
+                            )
+                            .size(11.5)
+                            .color(p.text_faint),
+                        );
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt(scroll_id)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let width = ui.available_width();
+                            for (i, (level, text)) in entries.iter().enumerate() {
+                                if widgets::outline_row(ui, p, *level, text, width).clicked() {
+                                    clicked = Some(i);
+                                }
+                            }
+                        });
+                }
+            });
+
+        if let Some(i) = clicked
+            && let Some(tab) = self.tabs.get_mut(active)
+        {
+            tab.pending_heading = Some(i);
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let tab_info = self.tabs.get(self.active).map(|t| {
             (
@@ -854,6 +1022,7 @@ impl PergaminoApp {
                 let Some(tab) = self.tabs.get_mut(active) else {
                     return;
                 };
+                tab.ensure_outline();
                 let to_top = std::mem::take(&mut tab.scroll_to_top);
                 match tab.mode {
                     ViewMode::Edit => Self::editor_view(ui, tab, p, theme_tag, to_top),
@@ -864,6 +1033,26 @@ impl PergaminoApp {
 
     fn editor_view(ui: &mut egui::Ui, tab: &mut Tab, p: &Palette, theme_tag: u8, to_top: bool) {
         let avail_h = ui.available_height();
+
+        // Salto pedido desde el esquema: mover el cursor al título y, más abajo,
+        // desplazar el editor hasta esa posición.
+        let jump_char = tab
+            .pending_heading
+            .take()
+            .and_then(|i| tab.outline.get(i))
+            .map(|h| byte_to_char_index(&tab.text, h.start));
+        let editor_id = egui::Id::unique("pergamino_editor").with(tab.id);
+        if let Some(chars) = jump_char {
+            let mut state =
+                egui::text_edit::TextEditState::load(ui.ctx(), editor_id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor::new(chars),
+                )));
+            state.store(ui.ctx(), editor_id);
+        }
+
         let mut area = egui::ScrollArea::vertical()
             .id_salt(("pg_editor_scroll", tab.id))
             .auto_shrink([false, false]);
@@ -881,7 +1070,7 @@ impl PergaminoApp {
                 ui.add_space(pad);
                 ui.vertical(|ui| {
                     ui.set_width(col_w);
-                    let resp = editor::show(
+                    let out = editor::show(
                         ui,
                         &mut tab.text,
                         &mut tab.highlighter,
@@ -890,8 +1079,17 @@ impl PergaminoApp {
                         tab.id,
                         avail_h - 80.0,
                     );
-                    if std::mem::take(&mut tab.focus_editor) {
-                        resp.request_focus();
+                    if std::mem::take(&mut tab.focus_editor) || jump_char.is_some() {
+                        out.response.request_focus();
+                    }
+                    if let Some(chars) = jump_char {
+                        // Rectángulo del cursor en pantalla, con un margen
+                        // arriba para que el título no quede pegado al borde.
+                        let local = out.galley.pos_from_cursor(egui::text::CCursor::new(chars));
+                        let rect = local.translate(
+                            out.galley_pos.to_vec2() - egui::vec2(out.galley.rect.left(), 0.0),
+                        );
+                        ui.scroll_to_rect(rect.translate(egui::vec2(0.0, -18.0)), Some(Align::TOP));
                     }
                 });
             });
@@ -900,6 +1098,17 @@ impl PergaminoApp {
     }
 
     fn read_view(ui: &mut egui::Ui, tab: &mut Tab, p: &Palette, to_top: bool) {
+        if tab.render_dirty {
+            tab.render_text = outline::render_text(&tab.text, &tab.outline);
+            tab.render_dirty = false;
+        }
+        let anchor = tab
+            .pending_heading
+            .take()
+            .and_then(|i| tab.outline.get(i))
+            .map(|h| h.anchor.clone());
+        let viewer_id = egui::Id::unique("pg_friendly").with(tab.id);
+
         let mut area = egui::ScrollArea::vertical()
             .id_salt(("pg_read_scroll", tab.id))
             .auto_shrink([false, false]);
@@ -908,7 +1117,14 @@ impl PergaminoApp {
         }
 
         area.show(ui, |ui| {
-            friendly::show(ui, &tab.text, &mut tab.cache, p);
+            friendly::show(
+                ui,
+                &tab.render_text,
+                anchor.as_deref(),
+                viewer_id,
+                &mut tab.cache,
+                p,
+            );
             ui.add_space(110.0);
         });
     }
@@ -1220,6 +1436,7 @@ impl eframe::App for PergaminoApp {
         self.toolbar(ui, &ctx, p);
         self.tab_bar(ui, p);
         self.status_bar(ui, p);
+        self.outline_panel(ui, p);
         self.central(ui, &ctx, p);
 
         // 5) Superposición al arrastrar archivos sobre la ventana.
@@ -1289,6 +1506,43 @@ mod tests {
         assert_eq!(cycle_index(0, 3, -1), 2);
         assert_eq!(cycle_index(0, 1, 1), 0);
         assert_eq!(cycle_index(0, 0, 1), 0);
+    }
+
+    #[test]
+    fn el_esquema_se_recalcula_solo_cuando_cambia_el_texto() {
+        let mut t = Tab::untitled(1);
+        t.text = "# A\n\n## B\n".into();
+        t.ensure_outline();
+        assert_eq!(t.outline.len(), 2);
+        assert!(t.render_dirty, "hay que regenerar el texto con anclas");
+
+        t.render_dirty = false;
+        t.ensure_outline();
+        assert!(!t.render_dirty, "el mismo texto no se vuelve a procesar");
+
+        t.text.push_str("\n### C\n");
+        t.ensure_outline();
+        assert_eq!(t.outline.len(), 3);
+        assert!(t.render_dirty);
+    }
+
+    #[test]
+    fn indice_de_caracter_desde_byte() {
+        let text = "# Corazón\n\n## Más\n";
+        assert_eq!(byte_to_char_index(text, 0), 0);
+        // Después de "# " hay 2 caracteres (el '#' y el espacio).
+        assert_eq!(byte_to_char_index(text, 2), 2);
+        // "Corazón" ocupa 7 bytes en UTF-8 (la ó ocupa 2): el salto byte→char
+        // no es el mismo.
+        let after_corazon = text.find('\n').unwrap();
+        assert_eq!(byte_to_char_index(text, after_corazon), 9);
+        // Un byte en medio de un carácter se redondea hacia abajo:
+        // "# Coraz" son 7 caracteres y la 'ó' (2 bytes) empieza en el byte 7.
+        let o_byte = text.find('ó').unwrap();
+        assert_eq!(o_byte, 7);
+        assert_eq!(byte_to_char_index(text, o_byte + 1), 7);
+        // Fuera del texto: el final.
+        assert_eq!(byte_to_char_index(text, 9999), text.chars().count());
     }
 
     #[test]
