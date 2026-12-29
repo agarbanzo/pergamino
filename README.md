@@ -26,6 +26,8 @@ sin Electron.
 - **Recientes:** lista de últimos archivos en la pantalla de bienvenida.
 - **Sin cambios perdidos:** indicador «Sin guardar» y confirmación al cerrar
   la ventana, al abrir otro archivo o al crear uno nuevo.
+- **Ícono propio:** un pergamino con el mark `#` de Markdown, embebido en el
+  `.exe` (con metadatos de versión) y en el instalador.
 
 ## ⌨️ Atajos
 
@@ -99,18 +101,22 @@ El workflow [`.github/workflows/instalador.yml`](.github/workflows/instalador.ym
 regenera el instalador en cada push a `main` y lo deja como artefacto
 descargable. Para publicar una versión nueva:
 
-1. Subir la versión en `Cargo.toml` (por ejemplo `0.2.0`) y hacer commit.
-2. Crear y empujar el tag: `git tag v0.2.0; git push origin v0.2.0`.
+1. Subir la versión en `Cargo.toml` (por ejemplo `0.2.0`).
+2. Ejecutar cualquier comando de cargo (`cargo build`) para que `Cargo.lock`
+   quede al día, y hacer commit de ambos archivos.
+3. Crear y empujar el tag: `git tag v0.2.0; git push origin v0.2.0`.
 
 El workflow comprueba que el tag coincida con `Cargo.toml`, corre los tests,
 genera `Pergamino-Setup-0.2.0.exe` y crea la release de GitHub con el
-instalador adjunto (si la release ya existe, reemplaza el archivo).
+instalador adjunto (si la release ya existe, reemplaza el archivo). El
+ejecutable lleva embebidos el ícono y los metadatos de versión, así que el
+Explorador y *Propiedades del archivo* muestran la versión correcta.
 
 ## 🧱 Arquitectura
 
 ```
 src/
-├── main.rs       # arranque, ventana, ícono dibujado por código
+├── main.rs       # arranque, ventana y CLI (--export-icon)
 ├── app.rs        # estado de la app, barras, pantallas, diálogos, atajos
 ├── theme.rs      # paletas (oscuro/claro), estilos de egui
 ├── fonts.rs      # tipografías del sistema (Segoe UI, Georgia, Consolas)
@@ -118,8 +124,15 @@ src/
 ├── editor.rs     # modo nativo (TextEdit + layouter)
 ├── friendly.rs   # Vista Amigable (egui_commonmark)
 ├── widgets.rs    # botones, segmentado, filas y logo dibujados a mano
+├── icon.rs       # ícono dibujado por código (SDF) + exportación a .ico
 ├── file_io.rs    # lectura/escritura, BOM, CRLF, extensiones
 └── settings.rs   # %APPDATA%\pergamino\settings.json (tema, recientes)
+
+build.rs          # embebe el ícono y los metadatos de versión (winresource)
+
+assets/
+├── pergamino.ico # ícono multirresolución (16–256 px), generado por código
+└── pergamino.png # vista previa de 256 px
 
 installer/
 └── pergamino.iss # instalador de Inno Setup (versión leída de Cargo.toml)
@@ -157,6 +170,12 @@ scripts/
   propias (`pg-bold`, `pg-italic`, `pg-serif`, `pg-serif-bold`, …) apuntando a
   las variantes reales de Segoe UI, Georgia y Consolas, con vuelta atrás a las
   fuentes empaquetadas de egui si faltara algún archivo.
+- **Ícono:** un pergamino con el mark de título de Markdown (`#`) sobre un
+  azulejo violeta, dibujado por código con funciones de distancia (SDF) y
+  supermuestreo (`icon.rs`). La misma función genera el ícono de la ventana y
+  el `.ico` multirresolución que `build.rs` embebe en el ejecutable y que usa el
+  instalador. Para regenerarlo después de cambiar el diseño:
+  `pergamino.exe --export-icon assets\pergamino.ico`.
 
 ## 🗺️ Hoja de ruta
 
@@ -164,7 +183,7 @@ scripts/
 - [ ] Pestañas con varios documentos abiertos
 - [ ] Buscar y reemplazar
 - [ ] Exportar a HTML
-- [ ] Ícono propio embebido en el `.exe` y metadatos de versión
+- [x] Ícono propio embebido en el `.exe` y metadatos de versión
 - [x] Instalador (Inno Setup) y GitHub Actions que lo regeneran en cada versión
 
 ## 📄 Licencia

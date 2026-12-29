@@ -61,6 +61,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+SetupIconFile=..\assets\pergamino.ico
 OutputDir=..\dist
 OutputBaseFilename={#AppName}-Setup-{#AppVersion}
 Compression=lzma2/max
