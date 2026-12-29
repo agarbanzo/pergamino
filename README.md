@@ -46,6 +46,13 @@ sin Electron.
   serif, citas y alertas, tablas, listas de tareas. Se lanza con el botón
   **Exportar HTML** de la barra o `Ctrl+Shift+E` y usa el diálogo nativo
   «Guardar como» (el frontmatter YAML no se incluye).
+- **Buscar y reemplazar:** barra de búsqueda (`Ctrl+F`) con contador de
+  coincidencias, anterior/siguiente (`Enter` / `Shift+Enter` o `↑` / `↓`),
+  opciones de **mayúsculas** (`Aa`) y **palabras completas**, y resaltado en el
+  documento en ambos modos (en Editar sobre el Markdown y en Vista Amigable
+  sobre el texto renderizado). Con `Ctrl+H` se añade la fila de reemplazo:
+  **Reemplazar** la coincidencia actual o **Todos**; `Esc` cierra la barra y
+  devuelve el foco al editor.
 
 ## ⌨️ Atajos
 
@@ -60,6 +67,10 @@ sin Electron.
 | `Ctrl+E` | Alternar Editar ↔ Vista Amigable (en la pestaña activa) |
 | `Ctrl+Shift+O` | Mostrar u ocultar el esquema de títulos |
 | `Ctrl+Shift+E` | Exportar el documento a HTML |
+| `Ctrl+F` | Buscar en el documento |
+| `Ctrl+H` | Buscar y reemplazar |
+| `Enter` / `Shift+Enter` (en la búsqueda) | Coincidencia siguiente / anterior |
+| `Esc` | Cerrar la barra de búsqueda |
 
 ## 🛠️ Cómo compilar
 
@@ -151,6 +162,7 @@ src/
 ├── friendly.rs   # Vista Amigable (egui_commonmark)
 ├── outline.rs    # esquema de títulos: extracción y anclas para saltar a cada uno
 ├── export.rs     # exportación a HTML autocontenido (CSS, syntect, imágenes data:)
+├── search.rs     # buscar/reemplazar: coincidencias, mayúsculas, palabras completas
 ├── widgets.rs    # botones, segmentado, filas y logo dibujados a mano
 ├── icon.rs       # ícono dibujado por código (SDF) + exportación a .ico
 ├── file_io.rs    # lectura/escritura, BOM, CRLF, extensiones
@@ -209,7 +221,7 @@ scripts/
 
 - [x] Esquema lateral (outline) con los títulos del documento
 - [x] Pestañas con varios documentos abiertos
-- [ ] Buscar y reemplazar
+- [x] Buscar y reemplazar
 - [x] Exportar a HTML
 - [x] Ícono propio embebido en el `.exe` y metadatos de versión
 - [x] Instalador (Inno Setup) y GitHub Actions que lo regeneran en cada versión

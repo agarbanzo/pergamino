@@ -1,5 +1,6 @@
 //! Estado y lógica de la aplicación Pergamino.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,8 +15,9 @@ use crate::export;
 use crate::file_io;
 use crate::fonts;
 use crate::friendly;
-use crate::highlight::{Highlighter, fnv1a};
+use crate::highlight::{Highlighter, SearchPaint, fnv1a};
 use crate::outline::{self, Heading};
+use crate::search;
 use crate::settings::Settings;
 use crate::theme::{self, Palette, ThemeKind};
 use crate::widgets::{self, ButtonKind};
@@ -76,6 +78,88 @@ struct Shortcuts {
     next_tab: bool,
     prev_tab: bool,
     toggle_outline: bool,
+    find: bool,
+    replace: bool,
+    escape: bool,
+}
+
+/// Acciones que puede disparar la barra de buscar / reemplazar.
+enum SearchAction {
+    None,
+    Next,
+    Prev,
+    ToggleCase,
+    ToggleWord,
+    ToggleReplaceRow,
+    ReplaceCurrent,
+    ReplaceAll,
+    Close,
+}
+
+/// Estado de la barra de buscar / reemplazar de una pestaña.
+#[derive(Default)]
+struct SearchState {
+    open: bool,
+    replace: bool,
+    query: String,
+    replacement: String,
+    case_sensitive: bool,
+    whole_word: bool,
+    /// Pedir foco en el campo de búsqueda (o en el de reemplazo) en el próximo cuadro.
+    focus_query: bool,
+    focus_replace: bool,
+    /// Coincidencias sobre el texto Markdown original (modo Editar y reemplazos).
+    matches: Vec<Range<usize>>,
+    /// Clave con la que se calcularon `matches` (0 = hay que recalcular).
+    matches_key: u64,
+    /// Coincidencia activa en modo Editar.
+    active: usize,
+    /// Rango al que desplazar el editor (bytes) tras navegar o reemplazar.
+    editor_jump: Option<Range<usize>>,
+    /// Última sincronización con el motor de búsqueda de la Vista Amigable:
+    /// (consulta, mayúsculas, palabras completas, hash del texto).
+    read_sync: Option<(String, bool, bool, u64)>,
+    /// Contador y coincidencia activa leídos de la Vista Amigable.
+    read_total: usize,
+    read_active: Option<usize>,
+}
+
+/// Clave para saber si hay que recalcular las coincidencias (nunca 0).
+fn search_key(text: &str, query: &str, case_sensitive: bool, whole_word: bool) -> u64 {
+    let mut h = fnv1a(text.as_bytes()).rotate_left(17);
+    h ^= fnv1a(query.as_bytes());
+    h = h.rotate_left(9) ^ (case_sensitive as u64 | ((whole_word as u64) << 1));
+    if h == 0 { 1 } else { h }
+}
+
+impl SearchState {
+    /// ¿Hay una búsqueda abierta con consulta (para pintar coincidencias)?
+    fn is_active(&self) -> bool {
+        self.open && !self.query.is_empty()
+    }
+
+    /// Recalcula las coincidencias sobre `text` si cambió el texto, la consulta
+    /// o las opciones.
+    fn sync_matches(&mut self, text: &str) {
+        let key = search_key(text, &self.query, self.case_sensitive, self.whole_word);
+        if key != self.matches_key {
+            self.matches =
+                search::find_matches(text, &self.query, self.case_sensitive, self.whole_word);
+            self.matches_key = key;
+        }
+        if self.active >= self.matches.len() {
+            self.active = 0;
+        }
+    }
+
+    /// Rango de la coincidencia activa en modo Editar.
+    fn active_range(&self) -> Option<Range<usize>> {
+        if self.matches.is_empty() {
+            None
+        } else {
+            self.matches.get(self.active).cloned()
+        }
+    }
 }
 
 /// Captura de pantalla de desarrollo (`--screenshot <ruta.png>`): espera unos
@@ -118,6 +202,8 @@ struct Tab {
     render_dirty: bool,
     /// Título al que hay que saltar (índice en `outline`), pedido desde el panel.
     pending_heading: Option<usize>,
+    /// Barra de buscar / reemplazar de esta pestaña.
+    search: SearchState,
     focus_editor: bool,
     scroll_to_top: bool,
 }
@@ -139,6 +225,7 @@ impl Tab {
             render_text: String::new(),
             render_dirty: false,
             pending_heading: None,
+            search: SearchState::default(),
             focus_editor: true,
             scroll_to_top: true,
         }
@@ -160,6 +247,7 @@ impl Tab {
             render_text: String::new(),
             render_dirty: false,
             pending_heading: None,
+            search: SearchState::default(),
             focus_editor: true,
             scroll_to_top: true,
         }
@@ -217,6 +305,18 @@ fn cycle_index(active: usize, len: usize, delta: isize) -> usize {
     }
     let l = len as isize;
     (((active as isize + delta) % l + l) % l) as usize
+}
+
+/// Ajusta un rango mapeado al rango de una coincidencia literal del texto
+/// original si se solapan. El motor de búsqueda de la Vista Amigable puede
+/// desfasar un byte los rangos dentro de código en línea (`Code`), y aquí se
+/// prefiere siempre la coincidencia real sobre el Markdown original.
+fn snap_to_raw_match(mapped: Range<usize>, raw_matches: &[Range<usize>]) -> Range<usize> {
+    raw_matches
+        .iter()
+        .find(|m| m.start < mapped.end && m.end > mapped.start)
+        .cloned()
+        .unwrap_or(mapped)
 }
 
 /// Índice de carácter (lo que esperan los cursor de egui) para un byte del
@@ -630,6 +730,9 @@ impl PergaminoApp {
             let close_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::W));
             let prev_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::Tab));
             let next_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::Tab));
+            let find = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::F));
+            let replace = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::H));
+            let escape = i.consume_key(Modifiers::NONE, Key::Escape);
             Shortcuts {
                 save_as,
                 save,
@@ -641,6 +744,9 @@ impl PergaminoApp {
                 next_tab,
                 prev_tab,
                 toggle_outline,
+                find,
+                replace,
+                escape,
             }
         });
 
@@ -680,6 +786,166 @@ impl PergaminoApp {
         if keys.toggle_outline {
             self.toggle_outline();
         }
+        if keys.find && active_id.is_some() {
+            self.open_search(false);
+        }
+        if keys.replace && active_id.is_some() {
+            self.open_search(true);
+        }
+        if keys.escape {
+            self.close_search();
+        }
+    }
+
+    /// Abre la barra de búsqueda de la pestaña activa (con o sin fila de reemplazo).
+    fn open_search(&mut self, replace: bool) {
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.search.open = true;
+            if replace {
+                tab.search.replace = true;
+                tab.search.focus_query = false;
+                tab.search.focus_replace = true;
+            } else {
+                tab.search.focus_query = true;
+                tab.search.focus_replace = false;
+            }
+        }
+    }
+
+    /// Cierra la barra de búsqueda y devuelve el foco al editor (si corresponde).
+    fn close_search(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            if !tab.search.open {
+                return;
+            }
+            let was_editing = tab.mode == ViewMode::Edit;
+            tab.search.open = false;
+            tab.search.replace = false;
+            tab.search.focus_query = false;
+            tab.search.focus_replace = false;
+            tab.search.editor_jump = None;
+            if was_editing {
+                tab.focus_editor = true;
+            }
+        }
+    }
+
+    /// Avanza (`+1`) o retrocede (`-1`) a la siguiente coincidencia.
+    fn search_step(&mut self, ctx: &egui::Context, delta: isize) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        tab.search.focus_query = true;
+        match tab.mode {
+            ViewMode::Edit => {
+                tab.search.sync_matches(&tab.text);
+                let n = tab.search.matches.len();
+                if n == 0 {
+                    return;
+                }
+                let cur = tab.search.active as isize;
+                tab.search.active =
+                    (((cur + delta) % n as isize + n as isize) % n as isize) as usize;
+                tab.search.editor_jump = tab.search.active_range();
+            }
+            ViewMode::Read => {
+                let viewer_id = egui::Id::unique("pg_friendly").with(tab.id);
+                tab.cache.go_to_match(&viewer_id, delta);
+                tab.search.read_total = tab.cache.search_ranges(&viewer_id).len();
+                tab.search.read_active = tab.cache.active_match(&viewer_id);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Reemplaza la coincidencia activa por el texto de reemplazo.
+    fn search_replace_current(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let replacement = tab.search.replacement.clone();
+        let range = match tab.mode {
+            ViewMode::Edit => {
+                tab.search.sync_matches(&tab.text);
+                tab.search.active_range()
+            }
+            ViewMode::Read => {
+                // En la Vista Amigable la coincidencia activa está en el texto
+                // renderizado: se traduce al texto original para reemplazarla.
+                tab.search.sync_matches(&tab.text);
+                let viewer_id = egui::Id::unique("pg_friendly").with(tab.id);
+                let active = tab.cache.active_match(&viewer_id);
+                let body = friendly::strip_frontmatter(&tab.render_text);
+                active
+                    .and_then(|i| tab.cache.search_ranges(&viewer_id).get(i).cloned())
+                    .and_then(|r| {
+                        let mapped =
+                            outline::body_range_to_source(&tab.text, &tab.outline, body, r)?;
+                        Some(snap_to_raw_match(mapped, &tab.search.matches))
+                    })
+            }
+        };
+        let Some(range) = range else {
+            return;
+        };
+        if range.end > tab.text.len()
+            || !tab.text.is_char_boundary(range.start)
+            || !tab.text.is_char_boundary(range.end)
+        {
+            return;
+        }
+        tab.text.replace_range(range, &replacement);
+        tab.search.matches_key = 0;
+        tab.search.read_sync = None;
+        if tab.mode == ViewMode::Edit {
+            tab.search.sync_matches(&tab.text);
+            tab.search.editor_jump = tab.search.active_range();
+        }
+        ctx.request_repaint();
+    }
+
+    /// Reemplaza todas las coincidencias de la búsqueda abierta.
+    fn search_replace_all(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let replacement = tab.search.replacement.clone();
+        let count = match tab.mode {
+            ViewMode::Edit => {
+                tab.search.sync_matches(&tab.text);
+                let ranges = tab.search.matches.clone();
+                if ranges.is_empty() {
+                    return;
+                }
+                tab.text = search::replace_all(&tab.text, &ranges, &replacement);
+                ranges.len()
+            }
+            ViewMode::Read => {
+                // «Todos» reemplaza todas las apariciones literales en el texto
+                // original (el mismo motor que el modo Editar).
+                tab.search.sync_matches(&tab.text);
+                let ranges = tab.search.matches.clone();
+                if ranges.is_empty() {
+                    return;
+                }
+                tab.text = search::replace_all(&tab.text, &ranges, &replacement);
+                ranges.len()
+            }
+        };
+        tab.search.matches_key = 0;
+        tab.search.read_sync = None;
+        if tab.mode == ViewMode::Edit {
+            tab.search.sync_matches(&tab.text);
+            tab.search.active = 0;
+            tab.search.editor_jump = tab.search.active_range();
+        }
+        let msg = if count == 1 {
+            "1 reemplazo".to_owned()
+        } else {
+            format!("{count} reemplazos")
+        };
+        self.set_toast(ctx, msg);
+        ctx.request_repaint();
     }
 
     /// Exporta la pestaña activa a un HTML autocontenido (diálogo nativo).
@@ -949,6 +1215,233 @@ impl PergaminoApp {
         }
     }
 
+    /// Barra de buscar / reemplazar de la pestaña activa (debajo de las pestañas).
+    fn search_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if !tab.search.open {
+            return;
+        }
+        tab.search.sync_matches(&tab.text);
+
+        // Contador y coincidencia activa: en Editar salen de nuestro motor sobre
+        // el texto original; en Vista Amigable, del motor de egui_commonmark.
+        let (total, active_idx) = match tab.mode {
+            ViewMode::Edit => {
+                let total = tab.search.matches.len();
+                (
+                    total,
+                    if total == 0 {
+                        None
+                    } else {
+                        Some(tab.search.active.min(total - 1))
+                    },
+                )
+            }
+            ViewMode::Read => (tab.search.read_total, tab.search.read_active),
+        };
+        let query_empty = tab.search.query.is_empty();
+        let has_matches = !query_empty && total > 0;
+        let replace = tab.search.replace;
+        let mut action = SearchAction::None;
+
+        egui::Panel::top("pg_searchbar")
+            .exact_size(if replace { 78.0 } else { 44.0 })
+            .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 6,
+                bottom: 6,
+            }))
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let field_font = FontId::new(13.0, FontFamily::Proportional);
+
+                // --- Fila 1: buscar ---
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [66.0, 20.0],
+                        egui::Label::new(RichText::new("Buscar").size(12.0).color(p.text_muted)),
+                    );
+                    let qid = egui::Id::unique("pg_search_query");
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut tab.search.query)
+                            .id(qid)
+                            .hint_text("Texto a buscar…")
+                            .desired_width(230.0)
+                            .font(field_font.clone())
+                            .margin(Margin::symmetric(8, 4)),
+                    );
+                    if std::mem::take(&mut tab.search.focus_query) {
+                        resp.request_focus();
+                    }
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        let shift = ui.input(|i| i.modifiers.shift);
+                        action = if shift {
+                            SearchAction::Prev
+                        } else {
+                            SearchAction::Next
+                        };
+                    }
+
+                    // Opciones: mayúsculas/minúsculas y palabras completas.
+                    let aa_kind = if tab.search.case_sensitive {
+                        ButtonKind::GhostActive
+                    } else {
+                        ButtonKind::Ghost
+                    };
+                    if widgets::button(ui, p, "Aa", true, aa_kind)
+                        .on_hover_text("Distinguir mayúsculas y minúsculas")
+                        .clicked()
+                    {
+                        action = SearchAction::ToggleCase;
+                    }
+                    let ww_kind = if tab.search.whole_word {
+                        ButtonKind::GhostActive
+                    } else {
+                        ButtonKind::Ghost
+                    };
+                    if widgets::button(ui, p, "Palabra", true, ww_kind)
+                        .on_hover_text("Solo palabras completas")
+                        .clicked()
+                    {
+                        action = SearchAction::ToggleWord;
+                    }
+
+                    // Contador de coincidencias.
+                    let (counter, color) = if query_empty {
+                        (String::new(), p.text_faint)
+                    } else if total == 0 {
+                        ("Sin coincidencias".to_owned(), p.error)
+                    } else {
+                        (
+                            format!("{} de {}", active_idx.unwrap_or(0) + 1, total),
+                            p.text_muted,
+                        )
+                    };
+                    if !counter.is_empty() {
+                        ui.add_sized(
+                            [132.0, 20.0],
+                            egui::Label::new(RichText::new(counter).size(12.0).color(color))
+                                .truncate(),
+                        );
+                    }
+
+                    if widgets::button(ui, p, "↑", has_matches, ButtonKind::Ghost)
+                        .on_hover_text("Coincidencia anterior  ·  Shift+Enter")
+                        .clicked()
+                    {
+                        action = SearchAction::Prev;
+                    }
+                    if widgets::button(ui, p, "↓", has_matches, ButtonKind::Ghost)
+                        .on_hover_text("Coincidencia siguiente  ·  Enter")
+                        .clicked()
+                    {
+                        action = SearchAction::Next;
+                    }
+
+                    // A la derecha: mostrar reemplazo y cerrar.
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, p, "×", true, ButtonKind::Ghost)
+                            .on_hover_text("Cerrar la búsqueda  ·  Esc")
+                            .clicked()
+                        {
+                            action = SearchAction::Close;
+                        }
+                        let rep_kind = if tab.search.replace {
+                            ButtonKind::GhostActive
+                        } else {
+                            ButtonKind::Ghost
+                        };
+                        if widgets::button(ui, p, "Reemplazar", true, rep_kind)
+                            .on_hover_text("Mostrar u ocultar el reemplazo  ·  Ctrl+H")
+                            .clicked()
+                        {
+                            action = SearchAction::ToggleReplaceRow;
+                        }
+                    });
+                });
+
+                // --- Fila 2: reemplazar ---
+                if replace {
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.add_sized(
+                            [66.0, 20.0],
+                            egui::Label::new(
+                                RichText::new("Reemplazar").size(12.0).color(p.text_muted),
+                            ),
+                        );
+                        let rid = egui::Id::unique("pg_search_replace");
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut tab.search.replacement)
+                                .id(rid)
+                                .hint_text("Reemplazar con…")
+                                .desired_width(230.0)
+                                .font(field_font.clone())
+                                .margin(Margin::symmetric(8, 4)),
+                        );
+                        if std::mem::take(&mut tab.search.focus_replace) {
+                            resp.request_focus();
+                        }
+                        if resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(Key::Enter))
+                            && has_matches
+                        {
+                            // Mantener el foco en el campo para seguir con Enter.
+                            tab.search.focus_replace = true;
+                            action = SearchAction::ReplaceCurrent;
+                        }
+                        if widgets::button(ui, p, "Reemplazar", has_matches, ButtonKind::Secondary)
+                            .clicked()
+                        {
+                            tab.search.focus_replace = true;
+                            action = SearchAction::ReplaceCurrent;
+                        }
+                        if widgets::button(ui, p, "Todos", has_matches, ButtonKind::Secondary)
+                            .on_hover_text("Reemplazar todas las coincidencias")
+                            .clicked()
+                        {
+                            action = SearchAction::ReplaceAll;
+                        }
+                    });
+                }
+            });
+
+        match action {
+            SearchAction::None => {}
+            SearchAction::Next => self.search_step(ctx, 1),
+            SearchAction::Prev => self.search_step(ctx, -1),
+            SearchAction::ToggleCase => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.search.case_sensitive = !t.search.case_sensitive;
+                    t.search.focus_query = true;
+                }
+            }
+            SearchAction::ToggleWord => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.search.whole_word = !t.search.whole_word;
+                    t.search.focus_query = true;
+                }
+            }
+            SearchAction::ToggleReplaceRow => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.search.replace = !t.search.replace;
+                    if t.search.replace {
+                        t.search.focus_replace = true;
+                    } else {
+                        t.search.focus_query = true;
+                    }
+                }
+            }
+            SearchAction::ReplaceCurrent => self.search_replace_current(ctx),
+            SearchAction::ReplaceAll => self.search_replace_all(ctx),
+            SearchAction::Close => self.close_search(),
+        }
+    }
+
     /// Panel lateral con el esquema de títulos de la pestaña activa.
     fn outline_panel(&mut self, ui: &mut egui::Ui, p: &Palette) {
         if !self.outline_visible || self.tabs.is_empty() {
@@ -1145,6 +1638,34 @@ impl PergaminoApp {
             state.store(ui.ctx(), editor_id);
         }
 
+        // Resaltado de coincidencias de búsqueda y desplazamiento a la activa.
+        tab.search.sync_matches(&tab.text);
+        let (search_matches, search_active) = if tab.search.is_active() {
+            let active = if tab.search.matches.is_empty() {
+                None
+            } else {
+                Some(tab.search.active.min(tab.search.matches.len() - 1))
+            };
+            (tab.search.matches.as_slice(), active)
+        } else {
+            (&[][..], None)
+        };
+        let search_tag = if search_matches.is_empty() {
+            0
+        } else {
+            search::paint_tag(search_matches, search_active)
+        };
+        let search_paint = SearchPaint {
+            matches: search_matches,
+            active: search_active,
+            tag: search_tag,
+        };
+        let search_jump_char = tab
+            .search
+            .editor_jump
+            .take()
+            .map(|r| byte_to_char_index(&tab.text, r.start));
+
         let mut area = egui::ScrollArea::vertical()
             .id_salt(("pg_editor_scroll", tab.id))
             .auto_shrink([false, false]);
@@ -1167,9 +1688,12 @@ impl PergaminoApp {
                         &mut tab.text,
                         &mut tab.highlighter,
                         p,
-                        theme_tag,
-                        tab.id,
-                        avail_h - 80.0,
+                        editor::EditorOpts {
+                            theme_tag,
+                            tab_id: tab.id,
+                            min_height: avail_h - 80.0,
+                        },
+                        search_paint,
                     );
                     if std::mem::take(&mut tab.focus_editor) || jump_char.is_some() {
                         out.response.request_focus();
@@ -1182,6 +1706,15 @@ impl PergaminoApp {
                             out.galley_pos.to_vec2() - egui::vec2(out.galley.rect.left(), 0.0),
                         );
                         ui.scroll_to_rect(rect.translate(egui::vec2(0.0, -18.0)), Some(Align::TOP));
+                    }
+                    if let Some(chars) = search_jump_char {
+                        // Llevar la coincidencia activa al centro sin robar el
+                        // foco (el foco se queda en la barra de búsqueda).
+                        let local = out.galley.pos_from_cursor(egui::text::CCursor::new(chars));
+                        let rect = local.translate(
+                            out.galley_pos.to_vec2() - egui::vec2(out.galley.rect.left(), 0.0),
+                        );
+                        ui.scroll_to_rect(rect, Some(Align::Center));
                     }
                 });
             });
@@ -1201,6 +1734,41 @@ impl PergaminoApp {
             .map(|h| h.anchor.clone());
         let viewer_id = egui::Id::unique("pg_friendly").with(tab.id);
 
+        // Sincronizar la búsqueda abierta con el motor de la Vista Amigable
+        // (resalta las coincidencias en el texto renderizado y sabe saltar a ellas).
+        let query = if tab.search.open {
+            tab.search.query.clone()
+        } else {
+            String::new()
+        };
+        let sync_key = (
+            query.clone(),
+            tab.search.case_sensitive,
+            tab.search.whole_word,
+            fnv1a(tab.text.as_bytes()),
+        );
+        if tab.search.read_sync.as_ref() != Some(&sync_key) {
+            *tab.cache.search_query_mut(&viewer_id) = query.clone();
+            let mut opts = egui_commonmark::SearchOptions::empty();
+            if tab.search.case_sensitive {
+                opts |= egui_commonmark::SearchOptions::CASE_SENSITIVE;
+            }
+            if tab.search.whole_word {
+                opts |= egui_commonmark::SearchOptions::WHOLE_WORD;
+            }
+            *tab.cache.search_options_mut(&viewer_id) = opts;
+            if query.is_empty() {
+                let sc = tab.cache.search_cache_mut(&viewer_id);
+                sc.search_ranges.clear();
+                sc.active_match = None;
+                sc.active_search_range = None;
+            } else {
+                let body = friendly::strip_frontmatter(&tab.render_text);
+                tab.cache.update_search_matches(&viewer_id, body);
+            }
+            tab.search.read_sync = Some(sync_key);
+        }
+
         let mut area = egui::ScrollArea::vertical()
             .id_salt(("pg_read_scroll", tab.id))
             .auto_shrink([false, false]);
@@ -1219,6 +1787,16 @@ impl PergaminoApp {
             );
             ui.add_space(110.0);
         });
+
+        // Mantener sincronizada la coincidencia activa con el desplazamiento.
+        let user_scrolled = ui.input(|i| i.smooth_scroll_delta.y != 0.0);
+        tab.cache.sync_active_match(&viewer_id, user_scrolled);
+        tab.search.read_total = if query.is_empty() {
+            0
+        } else {
+            tab.cache.search_ranges(&viewer_id).len()
+        };
+        tab.search.read_active = tab.cache.active_match(&viewer_id);
     }
 
     fn welcome(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
@@ -1527,6 +2105,7 @@ impl eframe::App for PergaminoApp {
 
         self.toolbar(ui, &ctx, p);
         self.tab_bar(ui, p);
+        self.search_bar(ui, &ctx, p);
         self.status_bar(ui, p);
         self.outline_panel(ui, p);
         self.central(ui, &ctx, p);
@@ -1660,5 +2239,44 @@ mod tests {
         assert!(!t.is_dirty());
         assert!(!t.is_pristine_untitled());
         assert!(t.focus_editor && t.scroll_to_top);
+    }
+
+    #[test]
+    fn coincidencia_en_codigo_en_linea_se_mapea_al_texto_real() {
+        // El motor de la Vista Amigable devuelve, para coincidencias dentro de
+        // código en línea, un rango corrido un byte; el ajuste debe llevar el
+        // reemplazo a la palabra exacta del Markdown original.
+        let mut tab = Tab::from_loaded(
+            1,
+            PathBuf::from("ejemplo.md"),
+            file_io::LoadedFile {
+                text: include_str!("../docs/ejemplo.md").into(),
+                crlf: false,
+            },
+        );
+        tab.ensure_outline();
+        let rendered = outline::render_text(&tab.text, &tab.outline);
+        let body = friendly::strip_frontmatter(&rendered);
+        let mut cache = CommonMarkCache::default();
+        let id = egui::Id::unique("prueba-busqueda");
+        *cache.search_query_mut(&id) = "texto".into();
+        cache.update_search_matches(&id, body);
+        let ranges = cache.search_ranges(&id).to_vec();
+        assert_eq!(ranges.len(), 2, "dos apariciones visibles de «texto»");
+
+        tab.search.query = "texto".into();
+        tab.search.sync_matches(&tab.text);
+        let raw_matches = tab.search.matches.clone();
+        for r in ranges {
+            let mapped = outline::body_range_to_source(&tab.text, &tab.outline, body, r.clone())
+                .expect("el rango renderizado debe ser traducible");
+            let snapped = snap_to_raw_match(mapped.clone(), &raw_matches);
+            assert_eq!(
+                &tab.text[snapped.clone()],
+                "texto",
+                "rango {r:?} mapeado a {mapped:?}"
+            );
+            assert_eq!(snapped.end - snapped.start, "texto".len());
+        }
     }
 }

@@ -129,6 +129,55 @@ fn attr_insert_pos(body: &str, range: Range<usize>) -> Option<usize> {
     Some(range.start + end)
 }
 
+/// Longitud del texto que se inserta por cada ancla generada: ` {#ancla}`.
+fn inserted_len(anchor: &str) -> usize {
+    anchor.len() + 4
+}
+
+/// Traduce un rango de bytes del cuerpo que renderiza la Vista Amigable
+/// (`render_text` sin el frontmatter) a un rango del texto original.
+///
+/// Devuelve `None` si el rango pisa un ancla inyectada (`{#pg-hN}`), que no
+/// existe en el texto original y por tanto no se puede reemplazar.
+pub fn body_range_to_source(
+    text: &str,
+    headings: &[Heading],
+    body: &str,
+    range: Range<usize>,
+) -> Option<Range<usize>> {
+    // El frontmatter es idéntico en el original y en el texto con anclas (las
+    // anclas solo se insertan en títulos, que están después).
+    let prefix = text.len().checked_sub(strip_frontmatter(text).len())?;
+    if range.start > range.end || range.end > body.len() {
+        return None;
+    }
+    let rs = prefix + range.start;
+    let re = prefix + range.end;
+
+    let mut shift = 0usize; // bytes insertados antes de la posición actual
+    for h in headings {
+        let Some(at) = h.attr_at else { continue };
+        let a_start = at + shift;
+        let a_len = inserted_len(&h.anchor);
+        let a_end = a_start + a_len;
+        if rs < a_end && re > a_start {
+            // El rango cae dentro (o pisa) un ancla inyectada.
+            return None;
+        }
+        if a_end <= rs {
+            shift += a_len;
+        }
+    }
+    // `rs` y `re` ya están en coordenadas del texto con anclas: descontar los
+    // bytes insertados antes de cada posición da el offset en el original.
+    let raw_start = rs.checked_sub(shift)?;
+    let raw_end = re.checked_sub(shift)?;
+    if raw_end > text.len() {
+        return None;
+    }
+    Some(raw_start..raw_end)
+}
+
 /// Devuelve una copia del texto con las anclas `{#pg-hN}` insertadas en cada
 /// título que no traiga un id propio, lista para la Vista Amigable.
 pub fn render_text(text: &str, headings: &[Heading]) -> String {
@@ -297,6 +346,32 @@ mod tests {
         let parsed = rendered_headings(&rendered);
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[1].2.as_deref(), Some("pg-h1"));
+    }
+
+    #[test]
+    fn rango_del_cuerpo_renderizado_al_texto_original() {
+        let doc = "---\ntitle: X\n---\n\n# Uno\n\nTexto con Tablas dentro.\n\n## Tablas {#mias}\n\nMás texto y Tablas.\n";
+        let hs = extract(doc);
+        let rendered = render_text(doc, &hs);
+        let body = crate::friendly::strip_frontmatter(&rendered);
+
+        // La segunda aparición de «Tablas» (en el texto, no en el título con id propio).
+        let second = body.rfind("Tablas").unwrap();
+        let raw = body_range_to_source(doc, &hs, body, second..second + 6).unwrap();
+        assert_eq!(&doc[raw.clone()], "Tablas");
+        assert_eq!(raw.start, doc.rfind("Tablas").unwrap());
+
+        // Una palabra del primer párrafo, después del ancla inyectada de «# Uno».
+        let pos = body.find("Tablas").unwrap(); // primera aparición en el cuerpo ("Texto con Tablas dentro.")
+        let raw = body_range_to_source(doc, &hs, body, pos..pos + 6).unwrap();
+        assert_eq!(&doc[raw.clone()], "Tablas");
+
+        // Un rango que pisa el ancla inyectada `{#pg-h0}` no se puede traducir.
+        let anchor_pos = body.find("{#pg-h0}").unwrap();
+        assert!(body_range_to_source(doc, &hs, body, anchor_pos..anchor_pos + 8).is_none());
+        // Un rango que contiene el ancla tampoco.
+        let around = body.find("# Uno").unwrap();
+        assert!(body_range_to_source(doc, &hs, body, around..around + 15).is_none());
     }
 
     #[test]

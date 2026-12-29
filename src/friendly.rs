@@ -58,6 +58,9 @@ pub fn show(
         cache.scroll_to_heading(&viewer_id, Some(anchor.to_owned()));
     }
 
+    // Mismos colores de coincidencias de búsqueda que en el editor.
+    let (match_bg, active_bg) = crate::highlight::search_colors(p);
+
     ui.add_space(34.0);
     ui.horizontal(|ui| {
         ui.add_space(pad);
@@ -68,6 +71,8 @@ pub fn show(
                 // Las anclas `{#id}` permiten saltar a un título con
                 // `CommonMarkCache::scroll_to_heading`.
                 .enable_scroll_to_heading(true)
+                .search_match_color(match_bg)
+                .search_active_match_color(active_bg)
                 .show_with_id(viewer_id, ui, cache, body);
         });
     });

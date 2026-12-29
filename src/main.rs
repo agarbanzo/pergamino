@@ -14,6 +14,7 @@ mod friendly;
 mod highlight;
 mod icon;
 mod outline;
+mod search;
 mod settings;
 mod theme;
 mod widgets;

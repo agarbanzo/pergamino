@@ -9,14 +9,28 @@
 //! contenido se ve con jerarquía: títulos grandes y coloreados, negritas
 //! reales, código en monoespaciada, etc.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, FontFamily, FontId, Galley, Stroke, TextFormat, text::LayoutJob,
+    self, Color32, FontFamily, FontId, Galley, Stroke, TextFormat,
+    epaint::text::{ByteIndex, LayoutSection},
+    text::LayoutJob,
 };
 
 use crate::fonts;
 use crate::theme::Palette;
+
+/// Coincidencias de búsqueda que se pintan como fondo sobre el texto del editor.
+#[derive(Clone, Copy, Default)]
+pub struct SearchPaint<'a> {
+    /// Rangos de bytes de todas las coincidencias (ordenados).
+    pub matches: &'a [Range<usize>],
+    /// Índice de la coincidencia activa dentro de `matches`.
+    pub active: Option<usize>,
+    /// Etiqueta estable de este conjunto (0 = nada que pintar); invalida la caché.
+    pub tag: u64,
+}
 
 const EDITOR_SIZE: f32 = 15.5;
 
@@ -30,6 +44,8 @@ pub struct Highlighter {
     len: usize,
     width_bits: u32,
     tag: u8,
+    /// Etiqueta de las coincidencias de búsqueda pintadas (0 = ninguna).
+    search_tag: u64,
     galley: Option<Arc<Galley>>,
 }
 
@@ -40,6 +56,7 @@ impl Default for Highlighter {
             len: usize::MAX,
             width_bits: 0,
             tag: 255,
+            search_tag: 0,
             galley: None,
         }
     }
@@ -60,6 +77,7 @@ impl Highlighter {
         wrap_width: f32,
         p: &Palette,
         tag: u8,
+        search: SearchPaint<'_>,
     ) -> Arc<Galley> {
         let key = fnv1a(text.as_bytes());
         let width_bits = wrap_width.to_bits();
@@ -68,21 +86,97 @@ impl Highlighter {
             && self.key == key
             && self.len == text.len()
             && self.width_bits == width_bits
+            && self.search_tag == search.tag
             && let Some(g) = &self.galley
         {
             return g.clone();
         }
 
-        let job = build_job(text, p, wrap_width);
+        let mut job = build_job(text, p, wrap_width);
+        paint_search(&mut job, p, search);
         let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
 
         self.key = key;
         self.len = text.len();
         self.width_bits = width_bits;
         self.tag = tag;
+        self.search_tag = search.tag;
         self.galley = Some(galley.clone());
         galley
     }
+}
+
+/// Colores de fondo para las coincidencias de búsqueda y la activa.
+pub fn search_colors(p: &Palette) -> (Color32, Color32) {
+    if p.is_dark {
+        (
+            Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 85),
+            Color32::from_rgba_unmultiplied(0xf0, 0xb3, 0x5e, 150),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(0x7c, 0x3a, 0xed, 45),
+            Color32::from_rgba_unmultiplied(0xf0, 0xb3, 0x5e, 200),
+        )
+    }
+}
+
+/// Pinta el fondo de las coincidencias de búsqueda partiendo las secciones del
+/// `LayoutJob` en los límites de cada coincidencia. Las secciones siguen
+/// cubriendo el texto byte a byte y en orden.
+fn paint_search(job: &mut LayoutJob, p: &Palette, search: SearchPaint<'_>) {
+    if search.matches.is_empty() {
+        return;
+    }
+    let (match_bg, active_bg) = search_colors(p);
+    let total_len = job.text.len();
+
+    // Coincidencias válidas (dentro del texto y en límites de carácter).
+    let mut matches: Vec<(usize, usize, bool)> = Vec::with_capacity(search.matches.len());
+    for (i, r) in search.matches.iter().enumerate() {
+        let s = r.start.min(total_len);
+        let e = r.end.min(total_len);
+        if s < e && job.text.is_char_boundary(s) && job.text.is_char_boundary(e) {
+            matches.push((s, e, search.active == Some(i)));
+        }
+    }
+    if matches.is_empty() {
+        return;
+    }
+    let mut cuts: Vec<usize> = matches.iter().flat_map(|&(s, e, _)| [s, e]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    let old = std::mem::take(&mut job.sections);
+    let mut out: Vec<LayoutSection> = Vec::with_capacity(old.len() + cuts.len());
+    for sec in old {
+        let s = sec.byte_range.start.0;
+        let e = sec.byte_range.end.0;
+        let mut pos = s;
+        let mut idx = cuts.partition_point(|&c| c <= s);
+        loop {
+            let next = cuts.get(idx).copied().filter(|&c| c < e).unwrap_or(e);
+            if next > pos {
+                let inside = matches.iter().find(|&&(ms, me, _)| ms <= pos && next <= me);
+                let mut fmt = sec.format.clone();
+                if let Some(&(_, _, is_active)) = inside {
+                    fmt.background = if is_active { active_bg } else { match_bg };
+                }
+                out.push(LayoutSection {
+                    leading_space: sec.leading_space,
+                    wrap_indent: sec.wrap_indent,
+                    byte_range: ByteIndex(pos)..ByteIndex(next),
+                    format: fmt,
+                });
+                pos = next;
+            }
+            if pos >= e {
+                break;
+            }
+            idx += 1;
+        }
+    }
+    job.sections = out;
 }
 
 pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
@@ -1123,5 +1217,93 @@ mod tests {
             .expect("texto del enlace");
         assert_eq!(link.format.color, DARK.link);
         assert!(link.format.underline != Stroke::NONE);
+    }
+
+    #[test]
+    fn pinta_coincidencias_de_busqueda_en_el_editor() {
+        let src = "hola mundo, hola de nuevo. HOLA y **hola**\n";
+        let matches = crate::search::find_matches(src, "hola", false, false);
+        assert_eq!(matches.len(), 4);
+        let mut job = build_job(src, &DARK, 700.0);
+        paint_search(
+            &mut job,
+            &DARK,
+            SearchPaint {
+                matches: &matches,
+                active: Some(1),
+                tag: 1,
+            },
+        );
+        // Las secciones siguen cubriendo el texto byte a byte y en orden.
+        assert_eq!(job.text, src);
+        let mut cursor = 0usize;
+        for s in &job.sections {
+            assert_eq!(s.byte_range.start.0, cursor);
+            assert!(s.byte_range.end.0 > cursor);
+            cursor = s.byte_range.end.0;
+        }
+        assert_eq!(cursor, src.len());
+
+        let (match_bg, active_bg) = search_colors(&DARK);
+        assert_ne!(match_bg, active_bg);
+        // Cada tramo con fondo coincide exactamente con una aparición de «hola»
+        // (sin distinguir mayúsculas: la cuarta es la de `**hola**`).
+        let painted: Vec<&str> = job
+            .sections
+            .iter()
+            .filter(|s| s.format.background != Color32::TRANSPARENT)
+            .map(|s| section_text(&job, s))
+            .collect();
+        assert_eq!(painted, vec!["hola", "hola", "HOLA", "hola"]);
+        // La coincidencia activa (la segunda) lleva el color activo.
+        let active_secs: Vec<&str> = job
+            .sections
+            .iter()
+            .filter(|s| s.format.background == active_bg)
+            .map(|s| section_text(&job, s))
+            .collect();
+        assert_eq!(active_secs.len(), 1);
+        // Las demás llevan el color normal.
+        let normal_secs = job
+            .sections
+            .iter()
+            .filter(|s| s.format.background == match_bg)
+            .count();
+        assert_eq!(normal_secs, 3);
+    }
+
+    #[test]
+    fn sin_coincidencias_no_cambia_el_job() {
+        let src = "texto normal\n";
+        let mut job = build_job(src, &DARK, 700.0);
+        let before = job.sections.len();
+        paint_search(
+            &mut job,
+            &DARK,
+            SearchPaint {
+                matches: &[],
+                active: None,
+                tag: 0,
+            },
+        );
+        assert_eq!(job.sections.len(), before);
+        // Rangos fuera del texto o en medio de un carácter se ignoran sin romper nada.
+        let mut job = build_job("canción ñ\n", &DARK, 700.0);
+        let malos = [0..3, 7..8, 999..1000];
+        paint_search(
+            &mut job,
+            &DARK,
+            SearchPaint {
+                matches: &malos,
+                active: Some(0),
+                tag: 2,
+            },
+        );
+        let mut cursor = 0usize;
+        for s in &job.sections {
+            assert_eq!(s.byte_range.start.0, cursor);
+            cursor = s.byte_range.end.0;
+        }
+        assert_eq!(cursor, job.text.len());
     }
 }
