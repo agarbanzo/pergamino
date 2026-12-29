@@ -10,6 +10,7 @@ use eframe::egui::{
 use egui_commonmark::CommonMarkCache;
 
 use crate::editor;
+use crate::export;
 use crate::file_io;
 use crate::fonts;
 use crate::friendly;
@@ -60,6 +61,21 @@ enum TabBarAction {
     Select(usize),
     Close(u64),
     New,
+}
+
+/// Atajos detectados en el cuadro (se consumen una sola vez).
+#[derive(Default)]
+struct Shortcuts {
+    save_as: bool,
+    save: bool,
+    export_html: bool,
+    open: bool,
+    new: bool,
+    toggle_mode: bool,
+    close_tab: bool,
+    next_tab: bool,
+    prev_tab: bool,
+    toggle_outline: bool,
 }
 
 /// Captura de pantalla de desarrollo (`--screenshot <ruta.png>`): espera unos
@@ -599,62 +615,125 @@ impl PergaminoApp {
             ..Modifiers::COMMAND
         };
 
-        let (save_as, save, open, new, toggle, close_tab, next_tab, prev_tab, toggle_outline) = ctx
-            .input_mut(|i| {
-                // Los atajos más específicos (con Shift) van primero: egui ignora
-                // el Shift sobrante al comparar, así que Ctrl+Shift+S debe
-                // consumirse antes que Ctrl+S (y Ctrl+Shift+O antes que Ctrl+O).
-                let save_as = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::S));
-                let save = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::S));
-                let toggle_outline = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::O));
-                let open = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::O));
-                let new = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::N));
-                let toggle = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::E));
-                let close_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::W));
-                let prev_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::Tab));
-                let next_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::Tab));
-                (
-                    save_as,
-                    save,
-                    open,
-                    new,
-                    toggle,
-                    close_tab,
-                    next_tab,
-                    prev_tab,
-                    toggle_outline,
-                )
-            });
+        let keys = ctx.input_mut(|i| {
+            // Los atajos más específicos (con Shift) van primero: egui ignora
+            // el Shift sobrante al comparar, así que Ctrl+Shift+S debe
+            // consumirse antes que Ctrl+S (y Ctrl+Shift+E / Ctrl+Shift+O antes
+            // que Ctrl+E / Ctrl+O).
+            let save_as = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::S));
+            let save = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::S));
+            let export_html = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::E));
+            let toggle_mode = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::E));
+            let toggle_outline = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::O));
+            let open = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::O));
+            let new = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::N));
+            let close_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::W));
+            let prev_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl_shift, Key::Tab));
+            let next_tab = i.consume_shortcut(&KeyboardShortcut::new(ctrl, Key::Tab));
+            Shortcuts {
+                save_as,
+                save,
+                export_html,
+                open,
+                new,
+                toggle_mode,
+                close_tab,
+                next_tab,
+                prev_tab,
+                toggle_outline,
+            }
+        });
 
         let active_id = self.active_id();
-        if save_as {
+        if keys.save_as {
             if let Some(id) = active_id {
                 self.save_as(ctx, id);
             }
-        } else if save && let Some(id) = active_id {
+        } else if keys.save
+            && let Some(id) = active_id
+        {
             self.save(ctx, id);
         }
-
-        if open {
+        if keys.export_html && active_id.is_some() {
+            self.export_html_dialog(ctx);
+        }
+        if keys.open {
             self.open_dialog(ctx);
         }
-        if new {
+        if keys.new {
             self.new_tab();
         }
-        if toggle {
+        if keys.toggle_mode {
             self.toggle_mode();
         }
-        if close_tab && let Some(id) = active_id {
+        if keys.close_tab
+            && let Some(id) = active_id
+        {
             self.request_close_tab(id);
         }
-        if next_tab {
+        if keys.next_tab {
             self.cycle_tab(1);
         }
-        if prev_tab {
+        if keys.prev_tab {
             self.cycle_tab(-1);
         }
-        if toggle_outline {
+        if keys.toggle_outline {
             self.toggle_outline();
+        }
+    }
+
+    /// Exporta la pestaña activa a un HTML autocontenido (diálogo nativo).
+    fn export_html_dialog(&mut self, ctx: &egui::Context) {
+        if self.tabs.get(self.active).is_none() {
+            return;
+        }
+        let idx = self.active;
+        let tab = &self.tabs[idx];
+        let suggested = tab
+            .path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map(|s| format!("{}.html", s.to_string_lossy()))
+            .unwrap_or_else(|| "sin-titulo.html".to_owned());
+        let source_dir = tab
+            .path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf);
+
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Exportar a HTML")
+            .add_filter("Página HTML", &["html", "htm"])
+            .set_file_name(&suggested);
+        if let Some(dir) = source_dir.clone() {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.save_file() else {
+            return;
+        };
+        let path = export::ensure_html_extension(path);
+
+        // Las imágenes relativas se resuelven desde la carpeta del documento;
+        // si es un documento nuevo sin ruta, desde la carpeta de destino.
+        let base_dir = source_dir
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        let title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Documento".to_owned());
+
+        let html =
+            export::export_document(&self.tabs[idx].text, &title, Some(&base_dir), self.theme);
+        match std::fs::write(&path, html) {
+            Ok(()) => {
+                let msg = format!("Exportado: {}", file_io::display_name(&path));
+                self.set_toast(ctx, msg);
+            }
+            Err(err) => self.show_error(
+                "No se pudo exportar a HTML",
+                format!("No se pudo escribir el archivo.\n\n{err}"),
+            ),
         }
     }
 
@@ -719,6 +798,19 @@ impl PergaminoApp {
                         && let Some(id) = active_id
                     {
                         self.save_as(ctx, id);
+                    }
+
+                    if widgets::button(
+                        ui,
+                        p,
+                        "Exportar HTML",
+                        active_id.is_some(),
+                        ButtonKind::Ghost,
+                    )
+                    .on_hover_text("Exportar el documento a HTML autocontenido  ·  Ctrl+Shift+E")
+                    .clicked()
+                    {
+                        self.export_html_dialog(ctx);
                     }
 
                     // Zona derecha: tema y selector de modo

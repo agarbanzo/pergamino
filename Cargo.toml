@@ -1,6 +1,6 @@
 [package]
 name = "pergamino"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Lector y editor de Markdown para Windows: nativo, rápido y en Rust puro."
 authors = ["Andrey Garbanzo"]
@@ -11,10 +11,11 @@ rust-version = "1.88"
 eframe = "0.38.1"
 egui_commonmark = { version = "0.27.0", features = ["better_syntax_highlighting"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 
 [profile.release]
 opt-level = 3

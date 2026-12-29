@@ -40,6 +40,12 @@ sin Electron.
   Se muestra u oculta con el botón **Esquema** de la barra o `Ctrl+Shift+O`, se
   puede redimensionar y recuerda su estado. Si el documento no tiene títulos,
   muestra un aviso en lugar de un panel vacío.
+- **Exportar a HTML:** genera un único `.html` autocontenido (CSS embebido,
+  imágenes locales incrustadas como `data:` URIs y resaltado de código con
+  syntect) con el estilo de lectura y los colores del tema activo: títulos,
+  serif, citas y alertas, tablas, listas de tareas. Se lanza con el botón
+  **Exportar HTML** de la barra o `Ctrl+Shift+E` y usa el diálogo nativo
+  «Guardar como» (el frontmatter YAML no se incluye).
 
 ## ⌨️ Atajos
 
@@ -53,6 +59,7 @@ sin Electron.
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña siguiente / anterior |
 | `Ctrl+E` | Alternar Editar ↔ Vista Amigable (en la pestaña activa) |
 | `Ctrl+Shift+O` | Mostrar u ocultar el esquema de títulos |
+| `Ctrl+Shift+E` | Exportar el documento a HTML |
 
 ## 🛠️ Cómo compilar
 
@@ -143,6 +150,7 @@ src/
 ├── editor.rs     # modo nativo (TextEdit + layouter)
 ├── friendly.rs   # Vista Amigable (egui_commonmark)
 ├── outline.rs    # esquema de títulos: extracción y anclas para saltar a cada uno
+├── export.rs     # exportación a HTML autocontenido (CSS, syntect, imágenes data:)
 ├── widgets.rs    # botones, segmentado, filas y logo dibujados a mano
 ├── icon.rs       # ícono dibujado por código (SDF) + exportación a .ico
 ├── file_io.rs    # lectura/escritura, BOM, CRLF, extensiones
@@ -202,7 +210,7 @@ scripts/
 - [x] Esquema lateral (outline) con los títulos del documento
 - [x] Pestañas con varios documentos abiertos
 - [ ] Buscar y reemplazar
-- [ ] Exportar a HTML
+- [x] Exportar a HTML
 - [x] Ícono propio embebido en el `.exe` y metadatos de versión
 - [x] Instalador (Inno Setup) y GitHub Actions que lo regeneran en cada versión
 

@@ -7,6 +7,7 @@
 
 mod app;
 mod editor;
+mod export;
 mod file_io;
 mod fonts;
 mod friendly;
