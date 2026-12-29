@@ -529,8 +529,8 @@ impl PergaminoApp {
 
         area.show(ui, |ui| {
             let full_w = ui.available_width();
-            let col_w = (full_w - 96.0).clamp(340.0, 860.0);
-            let pad = ((full_w - col_w) / 2.0).max(28.0);
+            let col_w = friendly::content_width(full_w);
+            let pad = ((full_w - col_w) / 2.0).max(24.0);
 
             ui.add_space(16.0);
             ui.horizontal(|ui| {
@@ -595,25 +595,41 @@ impl PergaminoApp {
                             .size(14.5)
                             .color(p.text_muted),
                     );
-                    ui.add_space(24.0);
+                    ui.add_space(28.0);
 
-                    ui.horizontal(|ui| {
-                        if widgets::button(ui, p, "Abrir archivo…", true, ButtonKind::Primary)
-                            .on_hover_text("Elegir un archivo .md  ·  Ctrl+O")
-                            .clicked()
-                        {
-                            action = Some(WelcomeAction::OpenDialog);
-                        }
-                        ui.add_space(4.0);
-                        if widgets::button(ui, p, "Nuevo documento", true, ButtonKind::Ghost)
-                            .on_hover_text("Empezar un Markdown desde cero  ·  Ctrl+N")
-                            .clicked()
-                        {
-                            action = Some(WelcomeAction::New);
-                        }
-                    });
+                    // Acciones principales apiladas y centradas: dentro de
+                    // `vertical_centered` un `ui.horizontal` se pegaría al
+                    // borde izquierdo en lugar de quedar centrado.
+                    let btn_w = 300.0f32.min((ui.available_width() - 48.0).max(160.0));
+                    if widgets::action_button(
+                        ui,
+                        p,
+                        "Abrir archivo…",
+                        true,
+                        ButtonKind::Primary,
+                        btn_w,
+                    )
+                    .on_hover_text("Elegir un archivo .md  ·  Ctrl+O")
+                    .clicked()
+                    {
+                        action = Some(WelcomeAction::OpenDialog);
+                    }
+                    ui.add_space(10.0);
+                    if widgets::action_button(
+                        ui,
+                        p,
+                        "Nuevo documento",
+                        true,
+                        ButtonKind::Secondary,
+                        btn_w,
+                    )
+                    .on_hover_text("Empezar un Markdown desde cero  ·  Ctrl+N")
+                    .clicked()
+                    {
+                        action = Some(WelcomeAction::New);
+                    }
 
-                    ui.add_space(14.0);
+                    ui.add_space(16.0);
                     ui.label(
                         RichText::new("También podés arrastrar un archivo .md hasta esta ventana")
                             .size(12.0)

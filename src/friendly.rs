@@ -7,10 +7,19 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use crate::fonts;
 use crate::theme::Palette;
 
-/// Ancho máximo de la columna de lectura (en puntos).
-const READING_WIDTH: f32 = 760.0;
+/// Ancho máximo del contenido (en puntos). Es compartido por la Vista Amigable
+/// y el editor para que el texto use el mismo espacio en ambos modos.
+pub const CONTENT_MAX_WIDTH: f32 = 1040.0;
+/// Margen mínimo a cada lado del contenido.
+const CONTENT_SIDE_MARGIN: f32 = 28.0;
 /// Tamaño del texto del documento.
 const READING_SIZE: f32 = 17.5;
+
+/// Ancho de la columna de contenido según el ancho disponible: ocupa todo el
+/// espacio útil hasta `CONTENT_MAX_WIDTH`, con un mínimo para ventanas angostas.
+pub fn content_width(available: f32) -> f32 {
+    (available - CONTENT_SIDE_MARGIN * 2.0).clamp(320.0, CONTENT_MAX_WIDTH)
+}
 
 /// Dibuja el Markdown renderizado en una columna centrada y legible.
 pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Palette) {
@@ -29,7 +38,7 @@ pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Pale
     }
 
     let full_w = ui.available_width();
-    let col_w = (full_w - 96.0).clamp(320.0, READING_WIDTH);
+    let col_w = content_width(full_w);
     let pad = ((full_w - col_w) / 2.0).max(24.0);
 
     ui.add_space(34.0);
@@ -59,4 +68,21 @@ fn empty_placeholder(ui: &mut egui::Ui, p: &Palette) {
                 .color(p.text_faint),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ancho_de_contenido_usa_el_espacio_disponible_con_tope() {
+        // En ventanas medianas el texto aprovecha casi todo el ancho.
+        assert_eq!(content_width(700.0), 644.0);
+        assert_eq!(content_width(894.0), 838.0);
+        // Llega al máximo y no crece sin límite en pantallas grandes.
+        assert_eq!(content_width(1180.0), CONTENT_MAX_WIDTH);
+        assert_eq!(content_width(2560.0), CONTENT_MAX_WIDTH);
+        // En ventanas muy angostas la columna no colapsa.
+        assert_eq!(content_width(300.0), 320.0);
+    }
 }

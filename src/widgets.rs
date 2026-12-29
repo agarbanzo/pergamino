@@ -13,6 +13,8 @@ use crate::theme::Palette;
 pub enum ButtonKind {
     /// Botón plano: fondo transparente, se ilumina al pasar el mouse.
     Ghost,
+    /// Acción secundaria: fondo tenue y borde visible.
+    Secondary,
     /// Acción principal: fondo violeta y texto blanco.
     Primary,
     /// Acción destructiva: texto rojizo con borde tenue.
@@ -27,7 +29,40 @@ pub fn button(
     enabled: bool,
     kind: ButtonKind,
 ) -> Response {
-    let font = FontId::new(13.5, FontFamily::Proportional);
+    button_sized(ui, p, label, enabled, kind, ButtonSize::Normal)
+}
+
+/// Botón grande de ancho fijo para las acciones destacadas de la bienvenida.
+pub fn action_button(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    enabled: bool,
+    kind: ButtonKind,
+    width: f32,
+) -> Response {
+    button_sized(ui, p, label, enabled, kind, ButtonSize::Wide(width))
+}
+
+enum ButtonSize {
+    Normal,
+    Wide(f32),
+}
+
+fn button_sized(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    enabled: bool,
+    kind: ButtonKind,
+    button_size: ButtonSize,
+) -> Response {
+    let (fixed_width, height, font_size) = match button_size {
+        ButtonSize::Normal => (None, 30.0, 13.5),
+        ButtonSize::Wide(width) => (Some(width), 42.0, 14.5),
+    };
+
+    let font = FontId::new(font_size, FontFamily::Proportional);
 
     let measure_color = match kind {
         ButtonKind::Primary => p.accent_text,
@@ -38,12 +73,13 @@ pub fn button(
                 p.text_faint
             }
         }
-        ButtonKind::Ghost => p.text,
+        ButtonKind::Ghost | ButtonKind::Secondary => p.text,
     };
     let measured = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), measure_color);
-    let size = Vec2::new((measured.size().x + 26.0).max(44.0), 30.0);
+    let width = fixed_width.unwrap_or((measured.size().x + 26.0).max(44.0));
+    let size = Vec2::new(width, height);
 
     let sense = if enabled {
         Sense::click()
@@ -55,7 +91,7 @@ pub fn button(
     if ui.is_rect_visible(rect) {
         let hovered = enabled && response.hovered();
         let pressed = enabled && response.is_pointer_button_down_on();
-        let radius = CornerRadius::same(7);
+        let radius = CornerRadius::same(if height > 34.0 { 9 } else { 7 });
 
         match kind {
             ButtonKind::Primary => {
@@ -67,6 +103,29 @@ pub fn button(
                     p.accent_strong
                 };
                 ui.painter().rect_filled(rect, radius, fill);
+            }
+            ButtonKind::Secondary => {
+                let fill = if pressed {
+                    p.bg_active
+                } else if hovered {
+                    p.bg_hover
+                } else {
+                    p.bg_input
+                };
+                let stroke_color = if hovered {
+                    p.accent.gamma_multiply(0.65)
+                } else if pressed {
+                    p.accent
+                } else {
+                    p.border_strong
+                };
+                ui.painter().rect_filled(rect, radius, fill);
+                ui.painter().rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0, stroke_color),
+                    StrokeKind::Inside,
+                );
             }
             ButtonKind::Danger => {
                 if pressed {
@@ -104,7 +163,7 @@ pub fn button(
                     p.text_faint
                 }
             }
-            ButtonKind::Ghost => {
+            ButtonKind::Ghost | ButtonKind::Secondary => {
                 if !enabled {
                     p.text_faint
                 } else if hovered {
