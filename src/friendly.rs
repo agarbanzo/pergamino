@@ -32,7 +32,8 @@ pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Pale
     // Un poco más de aire entre bloques que en la interfaz.
     ui.style_mut().spacing.item_spacing.y = 9.0;
 
-    if text.trim().is_empty() {
+    let body = strip_frontmatter(text);
+    if body.trim().is_empty() {
         empty_placeholder(ui, p);
         return;
     }
@@ -48,9 +49,38 @@ pub fn show(ui: &mut egui::Ui, text: &str, cache: &mut CommonMarkCache, p: &Pale
             ui.set_width(col_w);
             CommonMarkViewer::new()
                 .max_image_width(Some(col_w as usize))
-                .show(ui, cache, text);
+                .show(ui, cache, body);
         });
     });
+}
+
+/// Quita el frontmatter YAML inicial (`---` … `---` o `...`) antes de renderizar.
+///
+/// `pulldown-cmark` no reconoce el frontmatter: sin esto, el bloque se ve como
+/// una regla horizontal seguida de un título gigante con todos los metadatos.
+/// Si el documento no empieza con un bloque de frontmatter cerrado, se devuelve
+/// el texto tal cual.
+pub fn strip_frontmatter(text: &str) -> &str {
+    let Some(after_open) = text.strip_prefix("---") else {
+        return text;
+    };
+    let rest = if let Some(r) = after_open.strip_prefix('\n') {
+        r
+    } else if let Some(r) = after_open.strip_prefix("\r\n") {
+        r
+    } else {
+        return text;
+    };
+
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end();
+        if trimmed == "---" || trimmed == "..." {
+            return &rest[offset + line.len()..];
+        }
+        offset += line.len();
+    }
+    text
 }
 
 fn empty_placeholder(ui: &mut egui::Ui, p: &Palette) {
@@ -84,5 +114,44 @@ mod tests {
         assert_eq!(content_width(2560.0), CONTENT_MAX_WIDTH);
         // En ventanas muy angostas la columna no colapsa.
         assert_eq!(content_width(300.0), 320.0);
+    }
+
+    #[test]
+    fn quita_frontmatter_yaml_inicial() {
+        let doc = "---\ntitle: Hola\ntags: [a, b]\n---\n\n# Título\n\nTexto\n";
+        assert_eq!(strip_frontmatter(doc), "\n# Título\n\nTexto\n");
+
+        // Cierre con puntos suspensivos y sin línea en blanco intermedia.
+        let doc = "---\na: 1\n...\nCuerpo";
+        assert_eq!(strip_frontmatter(doc), "Cuerpo");
+
+        // Frontmatter con CRLF (por si el texto no viene normalizado).
+        let doc = "---\r\na: 1\r\n---\r\nCuerpo";
+        assert_eq!(strip_frontmatter(doc), "Cuerpo");
+
+        // Sin frontmatter no se toca nada.
+        let doc = "# Título\n\n---\n\nOtra sección";
+        assert_eq!(strip_frontmatter(doc), doc);
+
+        // Una regla horizontal al inicio (sin cierre) es contenido normal.
+        let doc = "---\n\nSolo una regla";
+        assert_eq!(strip_frontmatter(doc), doc);
+
+        // Bloque sin cerrar: se deja tal cual.
+        let doc = "---\ntitle: Hola\n# Título";
+        assert_eq!(strip_frontmatter(doc), doc);
+
+        // Un documento que es solo frontmatter queda vacío.
+        let doc = "---\ntitle: Hola\n---\n";
+        assert!(strip_frontmatter(doc).trim().is_empty());
+    }
+
+    #[test]
+    fn ejemplo_del_repo_conserva_el_contenido_tras_el_frontmatter() {
+        let src = include_str!("../docs/ejemplo.md");
+        let body = strip_frontmatter(src);
+        assert!(!body.starts_with("---"));
+        assert!(body.contains("# Pergamino"));
+        assert!(!body.contains("title: Ejemplo de Pergamino"));
     }
 }
