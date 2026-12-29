@@ -2,6 +2,10 @@
 # restauran según la configuración del usuario.
 * text=auto
 
+# Scripts de Windows: CRLF siempre en el árbol de trabajo
+*.iss text eol=crlf
+*.ps1 text eol=crlf
+
 # Archivos binarios
 *.png binary
 *.ico binary

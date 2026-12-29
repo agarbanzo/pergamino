@@ -1,0 +1,92 @@
+name: Instalador
+
+# En cada push a main se regenera el instalador (artefacto descargable).
+# Al empujar un tag vX.Y.Z (que debe coincidir con la versión de Cargo.toml)
+# se publica además una release de GitHub con el instalador adjunto.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  instalador:
+    name: Compilar y empaquetar
+    runs-on: windows-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Instalar Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Caché de Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Pruebas
+        run: cargo test --locked
+
+      - name: Instalar Inno Setup (si falta en el runner)
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (Test-Path $iscc) {
+            Write-Host "Inno Setup ya está instalado en $iscc"
+          } else {
+            Write-Host "Inno Setup no está en el runner; instalando con Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { exit $LASTEXITCODE }
+          }
+
+      - name: Generar instalador
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+
+      - name: Leer versión de Cargo.toml
+        id: version
+        shell: pwsh
+        run: |
+          $m = Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $v = $m.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "installer=dist/Pergamino-Setup-$v.exe" >> $env:GITHUB_OUTPUT
+          Write-Host "Versión: $v"
+
+      - name: Subir instalador como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pergamino-Setup-${{ steps.version.outputs.version }}
+          path: ${{ steps.version.outputs.installer }}
+          if-no-files-found: error
+
+      - name: Verificar que el tag coincide con Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}" -replace '^v', ''
+          if ($tagVersion -ne "${{ steps.version.outputs.version }}") {
+            Write-Error "El tag v$tagVersion no coincide con la versión de Cargo.toml (${{ steps.version.outputs.version }})"
+            exit 1
+          }
+
+      - name: Publicar release con el instalador
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $file = "${{ steps.version.outputs.installer }}"
+          $title = "Pergamino ${{ steps.version.outputs.version }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $file --clobber
+          } else {
+            gh release create $tag $file --title $title --generate-notes
+          }

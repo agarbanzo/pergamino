@@ -67,6 +67,45 @@ cargo test                     # tests (resaltador incluido)
 cargo clippy                   # lints
 ```
 
+## 📦 Instalador
+
+El instalador se genera con [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`). El script compila el release y
+empaqueta todo en un único `.exe`:
+
+```powershell
+pwsh scripts\build-installer.ps1            # compila + genera el instalador
+pwsh scripts\build-installer.ps1 -SkipBuild # solo empaqueta el release ya compilado
+# resultado: dist\Pergamino-Setup-<versión>.exe
+```
+
+La versión se lee de `Cargo.toml`, así que no hay que duplicarla en ningún
+otro lado. El instalador (`installer\pergamino.iss`):
+
+- Instala **solo para el usuario actual** en `%LOCALAPPDATA%\Programs\Pergamino`
+  sin pedir administrador (si se ejecuta como administrador, el asistente
+  ofrece instalar para todos los usuarios).
+- Crea el acceso directo en el menú Inicio y, opcionalmente, en el escritorio.
+- Opcionalmente registra Pergamino en el menú **«Abrir con»** de los archivos
+  `.md` (sin cambiar la asociación predeterminada).
+- Mantiene un `AppId` fijo: cada instalador nuevo **actualiza** la instalación
+  anterior conservando la carpeta elegida.
+- Se desinstala desde *Configuración → Aplicaciones* (los ajustes del usuario
+  en `%APPDATA%\pergamino\settings.json` se conservan).
+
+### Releases automáticas
+
+El workflow [`.github/workflows/instalador.yml`](.github/workflows/instalador.yml)
+regenera el instalador en cada push a `main` y lo deja como artefacto
+descargable. Para publicar una versión nueva:
+
+1. Subir la versión en `Cargo.toml` (por ejemplo `0.2.0`) y hacer commit.
+2. Crear y empujar el tag: `git tag v0.2.0; git push origin v0.2.0`.
+
+El workflow comprueba que el tag coincida con `Cargo.toml`, corre los tests,
+genera `Pergamino-Setup-0.2.0.exe` y crea la release de GitHub con el
+instalador adjunto (si la release ya existe, reemplaza el archivo).
+
 ## 🧱 Arquitectura
 
 ```
@@ -81,6 +120,15 @@ src/
 ├── widgets.rs    # botones, segmentado, filas y logo dibujados a mano
 ├── file_io.rs    # lectura/escritura, BOM, CRLF, extensiones
 └── settings.rs   # %APPDATA%\pergamino\settings.json (tema, recientes)
+
+installer/
+└── pergamino.iss # instalador de Inno Setup (versión leída de Cargo.toml)
+
+scripts/
+└── build-installer.ps1  # compila el release y llama a ISCC
+
+.github/workflows/
+└── instalador.yml       # CI: artefacto en main y release en tags v*
 ```
 
 **Stack:**
@@ -117,7 +165,7 @@ src/
 - [ ] Buscar y reemplazar
 - [ ] Exportar a HTML
 - [ ] Ícono propio embebido en el `.exe` y metadatos de versión
-- [ ] GitHub Actions: compilar y adjuntar el `.exe` en cada release
+- [x] Instalador (Inno Setup) y GitHub Actions que lo regeneran en cada versión
 
 ## 📄 Licencia
 

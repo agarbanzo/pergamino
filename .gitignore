@@ -1,6 +1,9 @@
 # Salida de compilación de Cargo
 /target
 
+# Instaladores generados
+/dist
+
 # Archivos temporales / de sistema
 *.pdb
 *.log
