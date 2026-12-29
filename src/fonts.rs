@@ -92,7 +92,9 @@ pub fn install(ctx: &eframe::egui::Context) {
 
     let mut add_family = |name: &str, list: Vec<String>| {
         if list.is_empty() {
-            fonts.families.insert(FontFamily::Name(name.into()), proportional.clone());
+            fonts
+                .families
+                .insert(FontFamily::Name(name.into()), proportional.clone());
         } else {
             fonts.families.insert(FontFamily::Name(name.into()), list);
         }

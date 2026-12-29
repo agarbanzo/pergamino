@@ -17,6 +17,12 @@ sin Electron.
   (títulos, tablas, listas, citas, bloques de código con resaltado de sintaxis,
   imágenes locales, alertas de GitHub). Estilo inspirado en Obsidian: columna
   de lectura centrada, serif para el cuerpo, tema oscuro y tema claro.
+- **Pestañas:** varios documentos abiertos en la misma ventana. Cada pestaña
+  conserva su archivo, su modo (Editar / Vista Amigable), su estado «sin
+  guardar» y su posición de scroll. Se abren con `Ctrl+O`, `Ctrl+N`, desde
+  «Recientes», arrastrando archivos o por línea de comandos
+  (`pergamino nota.md otro.md`); se cierran con `Ctrl+W` o con la «×» de la
+  pestaña (pidiendo confirmación si hay cambios sin guardar).
 - **Archivos:** abrir (diálogo nativo de Windows), guardar, guardar como,
   nuevo, arrastrar y soltar `.md` sobre la ventana, abrir desde la línea de
   comandos (`pergamino archivo.md`).
@@ -24,8 +30,8 @@ sin Electron.
   (CRLF de Windows o LF) y la codificación UTF-8 (incluye BOM).
 - **Tema oscuro y claro** con el acento violeta de Obsidian.
 - **Recientes:** lista de últimos archivos en la pantalla de bienvenida.
-- **Sin cambios perdidos:** indicador «Sin guardar» y confirmación al cerrar
-  la ventana, al abrir otro archivo o al crear uno nuevo.
+- **Sin cambios perdidos:** indicador «Sin guardar» por pestaña (y en el
+  título de la ventana) y confirmación al cerrar una pestaña o la ventana.
 - **Ícono propio:** un pergamino con el mark `#` de Markdown, embebido en el
   `.exe` (con metadatos de versión) y en el instalador.
 
@@ -33,11 +39,13 @@ sin Electron.
 
 | Atajo | Acción |
 |---|---|
-| `Ctrl+O` | Abrir archivo |
+| `Ctrl+O` | Abrir archivo (en una pestaña nueva) |
 | `Ctrl+S` | Guardar |
 | `Ctrl+Shift+S` | Guardar como |
-| `Ctrl+N` | Nuevo documento |
-| `Ctrl+E` | Alternar Editar ↔ Vista Amigable |
+| `Ctrl+N` | Nuevo documento (pestaña nueva) |
+| `Ctrl+W` | Cerrar la pestaña activa |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña siguiente / anterior |
+| `Ctrl+E` | Alternar Editar ↔ Vista Amigable (en la pestaña activa) |
 
 ## 🛠️ Cómo compilar
 
@@ -65,8 +73,12 @@ Para desarrollo:
 
 ```powershell
 cargo run -- docs\ejemplo.md   # compila en debug
-cargo test                     # tests (resaltador incluido)
+cargo test                     # tests (resaltador, pestañas, ícono, E/S…)
 cargo clippy                   # lints
+
+# herramientas de desarrollo incluidas en el ejecutable:
+cargo run -- --export-icon assets\pergamino.ico
+cargo run -- --screenshot captura.png docs\ejemplo.md   # captura la ventana a PNG
 ```
 
 ## 📦 Instalador
@@ -117,7 +129,7 @@ Explorador y *Propiedades del archivo* muestran la versión correcta.
 ```
 src/
 ├── main.rs       # arranque, ventana y CLI (--export-icon)
-├── app.rs        # estado de la app, barras, pantallas, diálogos, atajos
+├── app.rs        # estado de la app, pestañas, barras, pantallas, diálogos, atajos
 ├── theme.rs      # paletas (oscuro/claro), estilos de egui
 ├── fonts.rs      # tipografías del sistema (Segoe UI, Georgia, Consolas)
 ├── highlight.rs  # resaltado Markdown del editor (LayoutJob por tramos)
@@ -180,7 +192,7 @@ scripts/
 ## 🗺️ Hoja de ruta
 
 - [ ] Esquema lateral (outline) con los títulos del documento
-- [ ] Pestañas con varios documentos abiertos
+- [x] Pestañas con varios documentos abiertos
 - [ ] Buscar y reemplazar
 - [ ] Exportar a HTML
 - [x] Ícono propio embebido en el `.exe` y metadatos de versión

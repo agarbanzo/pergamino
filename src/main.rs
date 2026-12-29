@@ -39,8 +39,24 @@ fn main() -> eframe::Result {
         };
     }
 
-    // Permitir abrir un archivo desde la línea de comandos: `pergamino nota.md`
-    let initial_file = args.into_iter().map(PathBuf::from).find(|p| p.is_file());
+    // Permitir abrir uno o varios archivos desde la línea de comandos:
+    // `pergamino nota.md otro.md` (cada uno en su pestaña). También se acepta
+    // `--screenshot <ruta.png>` (herramienta de desarrollo/documentación).
+    let mut screenshot: Option<PathBuf> = None;
+    let mut initial_files: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--screenshot" {
+            screenshot = args.get(i + 1).map(PathBuf::from);
+            i += 2;
+            continue;
+        }
+        let path = PathBuf::from(&args[i]);
+        if path.is_file() {
+            initial_files.push(path);
+        }
+        i += 1;
+    }
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -56,6 +72,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Pergamino",
         options,
-        Box::new(move |cc| Ok(Box::new(app::PergaminoApp::new(cc, initial_file)))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::PergaminoApp::new(
+                cc,
+                initial_files,
+                screenshot,
+            )))
+        }),
     )
 }

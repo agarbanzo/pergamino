@@ -7,14 +7,16 @@ use crate::theme::Palette;
 
 /// Muestra el `TextEdit` multilínea con el resaltado de Markdown aplicado.
 ///
-/// `min_height` permite que el área de clic cubra toda la ventana aunque el
-/// documento sea corto.
+/// `tab_id` da a cada pestaña su propio estado de edición (cursor, selección e
+/// historial de deshacer). `min_height` permite que el área de clic cubra toda
+/// la ventana aunque el documento sea corto.
 pub fn show(
     ui: &mut egui::Ui,
     text: &mut String,
     highlighter: &mut Highlighter,
     p: &Palette,
     theme_tag: u8,
+    tab_id: u64,
     min_height: f32,
 ) -> egui::Response {
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
@@ -23,7 +25,7 @@ pub fn show(
     };
 
     let edit = egui::TextEdit::multiline(text)
-        .id(egui::Id::unique("pergamino_editor"))
+        .id(egui::Id::unique("pergamino_editor").with(tab_id))
         .frame(egui::Frame::NONE)
         .margin(Margin::symmetric(0, 10))
         .desired_width(f32::INFINITY)

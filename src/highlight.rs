@@ -208,11 +208,7 @@ pub fn build_job(text: &str, p: &Palette, wrap_width: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
 
-    let mut b = JobBuilder {
-        text,
-        job,
-        pos: 0,
-    };
+    let mut b = JobBuilder { text, job, pos: 0 };
 
     let body = Fmt::base(EDITOR_SIZE, p.text);
     let body_tf = body.text_format(p);
@@ -256,7 +252,10 @@ pub fn build_job(text: &str, p: &Palette, wrap_width: f32) -> LayoutJob {
             b.push(start + run_start, body_tf.clone());
             b.push(start + run_start + n, mono_marker_tf(p));
             // El resto de la línea (info string, p. ej. "rust") y el salto.
-            b.push(end, plain_tf(EDITOR_SIZE - 1.0, FontFamily::Monospace, p.text_muted));
+            b.push(
+                end,
+                plain_tf(EDITOR_SIZE - 1.0, FontFamily::Monospace, p.text_muted),
+            );
             continue;
         }
 
@@ -309,7 +308,10 @@ pub fn build_job(text: &str, p: &Palette, wrap_width: f32) -> LayoutJob {
             b.push(start + indent, body_tf.clone());
             let mut cur = start + indent;
             while cur < content_end && b.text.as_bytes()[cur] == b'>' {
-                b.push(cur + 1, plain_tf(EDITOR_SIZE, FontFamily::Proportional, p.accent));
+                b.push(
+                    cur + 1,
+                    plain_tf(EDITOR_SIZE, FontFamily::Proportional, p.accent),
+                );
                 cur += 1;
                 if cur < content_end && b.text.as_bytes()[cur] == b' ' {
                     b.push(cur + 1, marker_tf(p, &body));
@@ -327,8 +329,16 @@ pub fn build_job(text: &str, p: &Palette, wrap_width: f32) -> LayoutJob {
         }
 
         // --- Separador de tabla (|---|---|) ---
-        if tt.contains('|') && tt.contains('-') && tt.bytes().all(|c| matches!(c, b'|' | b'-' | b':' | b' ' | b'\t')) {
-            b.push(end, plain_tf(EDITOR_SIZE, FontFamily::Proportional, p.text_faint));
+        if tt.contains('|')
+            && tt.contains('-')
+            && tt
+                .bytes()
+                .all(|c| matches!(c, b'|' | b'-' | b':' | b' ' | b'\t'))
+        {
+            b.push(
+                end,
+                plain_tf(EDITOR_SIZE, FontFamily::Proportional, p.text_faint),
+            );
             continue;
         }
 
@@ -337,7 +347,10 @@ pub fn build_job(text: &str, p: &Palette, wrap_width: f32) -> LayoutJob {
             b.push(start + indent, body_tf.clone());
             let m_end = start + indent + marker_len;
             // El marcador incluye el espacio que lo sigue; lo pintamos como acento.
-            b.push(m_end, plain_tf(EDITOR_SIZE, FontFamily::Proportional, p.accent));
+            b.push(
+                m_end,
+                plain_tf(EDITOR_SIZE, FontFamily::Proportional, p.accent),
+            );
             let mut cur = m_end;
 
             // Casilla de tarea: [ ] o [x]
@@ -474,9 +487,7 @@ fn opening_fence(line: &str, content_len: usize) -> Option<(usize, u8, usize)> {
 fn is_closing_fence(line: &str, ch: u8, min_len: usize) -> bool {
     let t = line.trim_start_matches(' ');
     let n = t.bytes().take_while(|&c| c == ch).count();
-    n >= min_len
-        && t.as_bytes()[..n].iter().all(|&c| c == ch)
-        && t[n..].trim().is_empty()
+    n >= min_len && t.as_bytes()[..n].iter().all(|&c| c == ch) && t[n..].trim().is_empty()
 }
 
 struct HeadingStart {
@@ -496,7 +507,12 @@ fn heading_start(line: &str) -> Option<HeadingStart> {
         return None;
     }
     let after = &t[hashes..];
-    if after.is_empty() || after.starts_with(' ') || after.starts_with('\t') || after.starts_with('\n') || after.starts_with('\r') {
+    if after.is_empty()
+        || after.starts_with(' ')
+        || after.starts_with('\t')
+        || after.starts_with('\n')
+        || after.starts_with('\r')
+    {
         Some(HeadingStart {
             indent,
             hashes,
@@ -782,13 +798,7 @@ fn try_link(
     Some(after)
 }
 
-fn try_angle(
-    b: &mut JobBuilder,
-    p: &Palette,
-    i: usize,
-    end: usize,
-    base: Fmt,
-) -> Option<usize> {
+fn try_angle(b: &mut JobBuilder, p: &Palette, i: usize, end: usize, base: Fmt) -> Option<usize> {
     let text = b.text;
     let bytes = text.as_bytes();
     let mut j = i + 1;
@@ -966,7 +976,10 @@ mod tests {
     /// el texto es idéntico a la fuente y las secciones cubren todo sin huecos.
     fn check(src: &str) -> LayoutJob {
         let job = build_job(src, &DARK, 700.0);
-        assert_eq!(job.text, src, "el texto del job debe coincidir con la fuente");
+        assert_eq!(
+            job.text, src,
+            "el texto del job debe coincidir con la fuente"
+        );
         let mut cursor = 0usize;
         for s in &job.sections {
             let start = s.byte_range.start.0;
@@ -1068,7 +1081,10 @@ mod tests {
             .iter()
             .map(|s| s.format.font_id.size)
             .fold(0.0f32, f32::max);
-        assert!(max > 20.0, "el título debe ser más grande que el cuerpo ({max})");
+        assert!(
+            max > 20.0,
+            "el título debe ser más grande que el cuerpo ({max})"
+        );
     }
 
     #[test]

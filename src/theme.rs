@@ -227,10 +227,9 @@ fn install_style(ctx: &egui::Context, theme: Theme, p: &Palette) {
         TextStyle::Small,
         FontId::new(11.5, FontFamily::Proportional),
     );
-    style.text_styles.insert(
-        TextStyle::Body,
-        FontId::new(13.5, FontFamily::Proportional),
-    );
+    style
+        .text_styles
+        .insert(TextStyle::Body, FontId::new(13.5, FontFamily::Proportional));
     style.text_styles.insert(
         TextStyle::Button,
         FontId::new(13.5, FontFamily::Proportional),

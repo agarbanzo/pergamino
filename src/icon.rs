@@ -275,7 +275,10 @@ pub fn render(size: u32) -> Vec<u8> {
 
     // 1) Azulejo violeta con degradé diagonal.
     c.paint(1.0, &tile_world, &|u, v| {
-        (mix(rgb(0xbd, 0x9d, 0xff), rgb(0x63, 0x25, 0xd4), (u + v) * 0.5), 1.0)
+        (
+            mix(rgb(0xbd, 0x9d, 0xff), rgb(0x63, 0x25, 0xd4), (u + v) * 0.5),
+            1.0,
+        )
     });
     // Resplandor suave arriba a la izquierda, recortado al azulejo.
     c.shadow(
@@ -299,7 +302,14 @@ pub fn render(size: u32) -> Vec<u8> {
 
     // 3) Hoja de papel.
     c.paint(z, &sheet, &|_, v| {
-        (mix(rgb(0xff, 0xfd, 0xf6), rgb(0xef, 0xe5, 0xcf), (v - 0.2) / 0.6), 1.0)
+        (
+            mix(
+                rgb(0xff, 0xfd, 0xf6),
+                rgb(0xef, 0xe5, 0xcf),
+                (v - 0.2) / 0.6,
+            ),
+            1.0,
+        )
     });
     // Sombra que proyectan los rollos sobre la hoja.
     c.shadow(
@@ -321,7 +331,14 @@ pub fn render(size: u32) -> Vec<u8> {
 
     // 4) Cinta de marcador ámbar.
     c.paint(z, &ribbon_sdf, &|_, v| {
-        (mix(rgb(0xff, 0xc4, 0x4d), rgb(0xf0, 0x96, 0x1a), (v - 0.3) / 0.18), 1.0)
+        (
+            mix(
+                rgb(0xff, 0xc4, 0x4d),
+                rgb(0xf0, 0x96, 0x1a),
+                (v - 0.3) / 0.18,
+            ),
+            1.0,
+        )
     });
 
     // 5) Marks de Markdown sobre la hoja: un `#` de título y tres renglones.
@@ -358,11 +375,9 @@ pub fn render(size: u32) -> Vec<u8> {
             (0.047, rgb(0xcd, 0xbc, 0x9b)),
             (0.02, rgb(0xae, 0x9b, 0x75)),
         ] {
-            c.paint(
-                z,
-                &|u, v| sd_circle(u, v, cap_x, cy, r),
-                &|_, _| (color, 1.0),
-            );
+            c.paint(z, &|u, v| sd_circle(u, v, cap_x, cy, r), &|_, _| {
+                (color, 1.0)
+            });
         }
     }
 
@@ -478,7 +493,10 @@ pub fn export(ico_path: &Path) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     fs::write(ico_path, ico_bytes()?)?;
-    fs::write(ico_path.with_extension("png"), png_bytes(&render(256), 256)?)?;
+    fs::write(
+        ico_path.with_extension("png"),
+        png_bytes(&render(256), 256)?,
+    )?;
     Ok(())
 }
 
@@ -540,8 +558,10 @@ mod tests {
             let dim = if expected >= 256 { 0 } else { expected as u8 };
             assert_eq!(ico[e], dim, "ancho del cuadro {i}");
             assert_eq!(ico[e + 1], dim, "alto del cuadro {i}");
-            let len = u32::from_le_bytes([ico[e + 8], ico[e + 9], ico[e + 10], ico[e + 11]]) as usize;
-            let off = u32::from_le_bytes([ico[e + 12], ico[e + 13], ico[e + 14], ico[e + 15]]) as usize;
+            let len =
+                u32::from_le_bytes([ico[e + 8], ico[e + 9], ico[e + 10], ico[e + 11]]) as usize;
+            let off =
+                u32::from_le_bytes([ico[e + 12], ico[e + 13], ico[e + 14], ico[e + 15]]) as usize;
             assert!(off + len <= ico.len(), "el cuadro {i} se sale del archivo");
             let data = &ico[off..off + len];
             if expected >= 256 {

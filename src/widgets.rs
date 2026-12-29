@@ -22,13 +22,7 @@ pub enum ButtonKind {
 }
 
 /// Botón con etiqueta de texto, alto fijo (30 px).
-pub fn button(
-    ui: &mut Ui,
-    p: &Palette,
-    label: &str,
-    enabled: bool,
-    kind: ButtonKind,
-) -> Response {
+pub fn button(ui: &mut Ui, p: &Palette, label: &str, enabled: bool, kind: ButtonKind) -> Response {
     button_sized(ui, p, label, enabled, kind, ButtonSize::Normal)
 }
 
@@ -272,6 +266,115 @@ pub fn segmented(
     clicked
 }
 
+/// Ficha de pestaña dibujada a mano para la barra de pestañas.
+///
+/// Devuelve la respuesta de la ficha (clic = seleccionar) y `true` si se hizo
+/// clic en la «×» de cerrar. `key` identifica la pestaña para los ids de egui.
+pub fn tab(
+    ui: &mut Ui,
+    p: &Palette,
+    key: u64,
+    label: &str,
+    dirty: bool,
+    active: bool,
+) -> (Response, bool) {
+    let font = FontId::new(13.0, FontFamily::Proportional);
+    let font_active = FontId::new(13.0, FontFamily::Name(fonts::FAM_BOLD.into()));
+    let max_label_w = 168.0;
+    let dot_w = if dirty { 11.0 } else { 0.0 };
+    let close_w = 22.0;
+
+    // Se mide con la negrita (la más ancha) para que el ancho no salte al activar.
+    let shown = elide_end(label, 26);
+    let measured = ui
+        .painter()
+        .layout_no_wrap(shown.clone(), font_active.clone(), p.text);
+    let text_w = measured.size().x.min(max_label_w);
+    let width = (12.0 + text_w + dot_w + 4.0 + close_w + 4.0).clamp(96.0, 240.0);
+
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+    let hovered = resp.hovered();
+
+    // La ficha llega hasta el borde inferior de la barra para que la pestaña
+    // activa se funda con el fondo del contenido.
+    let tab_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0), rect.max);
+    let radius = CornerRadius {
+        nw: 9,
+        ne: 9,
+        sw: 0,
+        se: 0,
+    };
+
+    if active {
+        ui.painter().rect_filled(tab_rect, radius, p.bg);
+        // Hilo de acento en el borde superior de la pestaña activa.
+        ui.painter().hline(
+            (tab_rect.left() + 10.0)..=(tab_rect.right() - 10.0),
+            tab_rect.top() + 1.0,
+            Stroke::new(1.6, p.accent),
+        );
+    } else if hovered {
+        ui.painter().rect_filled(tab_rect, radius, p.bg_hover);
+    }
+
+    let text_color = if active {
+        p.text_strong
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let used_font = if active { font_active } else { font };
+    let galley = ui.painter().layout_no_wrap(shown, used_font, text_color);
+    let cy = tab_rect.center().y;
+    let tx = rect.left() + 12.0;
+    let tg = galley.size();
+    ui.painter()
+        .galley(pos2(tx, cy - tg.y / 2.0), galley, text_color);
+
+    // Punto de «sin guardar».
+    if dirty {
+        ui.painter()
+            .circle_filled(pos2(tx + text_w + 7.0, cy), 3.0, p.warn);
+    }
+
+    // Botón de cerrar («×»).
+    let close_rect = Rect::from_center_size(pos2(rect.right() - 15.0, cy), vec2(18.0, 18.0));
+    let close_resp = ui.interact(
+        close_rect,
+        ui.scope_id().with(("pg_tab_close", key)),
+        Sense::click(),
+    );
+    let close_hovered = close_resp.hovered();
+    if close_hovered {
+        ui.painter()
+            .rect_filled(close_rect, CornerRadius::same(5), p.bg_active);
+    }
+    let x_color = if close_hovered {
+        p.text_strong
+    } else if active {
+        p.text_muted
+    } else {
+        p.text_faint
+    };
+    let c = close_rect.center();
+    let arm = 3.6;
+    let stroke = Stroke::new(1.5, x_color);
+    ui.painter().line_segment(
+        [pos2(c.x - arm, c.y - arm), pos2(c.x + arm, c.y + arm)],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [pos2(c.x - arm, c.y + arm), pos2(c.x + arm, c.y - arm)],
+        stroke,
+    );
+
+    if hovered || close_hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    (resp, close_resp.clicked())
+}
+
 /// Separador vertical fino para la barra de herramientas.
 pub fn vseparator(ui: &mut Ui, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(17.0, 22.0), Sense::hover());
@@ -324,9 +427,7 @@ pub fn file_row(ui: &mut Ui, p: &Palette, name: &str, subtitle: &str, width: f32
 /// Etiqueta con un punto de color a la izquierda (para la barra de estado).
 pub fn dot_label(ui: &mut Ui, color: Color32, text: &str, size: f32) {
     let font = FontId::new(size, FontFamily::Proportional);
-    let g = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, color);
+    let g = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     let h = g.size().y;
     let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, h), Sense::hover());
     ui.painter()
